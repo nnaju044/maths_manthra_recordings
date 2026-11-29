@@ -178,11 +178,23 @@ function categorizeSmtpError(err) {
 }
 
 /**
+ * Extract and mask an email address from a "Name <email>" or raw email string.
+ */
+function extractEmailAddress(value) {
+  if (!value || typeof value !== 'string') return '';
+  const match = value.match(/<([^>]+)>/);
+  return (match ? match[1] : value).trim().toLowerCase();
+}
+
+/**
  * Create reusable transporter using environment variables.
  * Fails fast with code MISSING_CONFIG if credentials are not configured.
  */
 function createTransporter() {
   const config = resolveSmtpConfig();
+  const sender = resolveSender(config.user);
+  const senderAddr = extractEmailAddress(sender);
+  const senderDomain = senderAddr.includes('@') ? senderAddr.split('@')[1] : '';
 
   console.log('[SMTP CONFIG]', {
     host: config.host,
@@ -190,8 +202,20 @@ function createTransporter() {
     secure: config.secure,
     userConfigured: Boolean(config.user),
     passConfigured: Boolean(config.pass),
-    sender: resolveSender(config.user),
+    senderMasked: maskEmail(senderAddr),
+    senderDomain,
   });
+
+  if (
+    config.host.toLowerCase().includes('gmail.com') &&
+    config.user &&
+    senderAddr &&
+    senderAddr !== config.user.toLowerCase()
+  ) {
+    console.warn(
+      `[SMTP CONFIG WARNING] Sender domain (${senderDomain}) differs from authenticated Gmail SMTP_USER (${maskEmail(config.user)}). Gmail or recipient DMARC may rewrite, quarantine, or drop messages.`
+    );
+  }
 
   if (!config.isConfigured) {
     const err = new Error('SMTP credentials are not configured in environment variables (SMTP_USER / SMTP_PASS).');
@@ -310,8 +334,53 @@ async function sendOTPEmail(to, otp) {
   };
 
   const transport = getTransporter();
-  const result = await transport.sendMail(mailOptions);
-  console.log(`[EMAIL] OTP sent to ${maskEmail(to)} — MessageId: ${result.messageId}`);
+  let result;
+  try {
+    result = await transport.sendMail(mailOptions);
+  } catch (sendErr) {
+    // Clear cached transporter so a broken socket/auth failure does not poison warm serverless invocations
+    resetTransporter();
+    throw sendErr;
+  }
+
+  const normalizedTo = extractEmailAddress(to);
+  const accepted = Array.isArray(result && result.accepted)
+    ? result.accepted.map(extractEmailAddress).filter(Boolean)
+    : [];
+  const rejected = Array.isArray(result && result.rejected)
+    ? result.rejected.map(extractEmailAddress).filter(Boolean)
+    : [];
+  const pending = Array.isArray(result && result.pending)
+    ? result.pending.map(extractEmailAddress).filter(Boolean)
+    : [];
+  const responseStr = (result && typeof result.response === 'string') ? result.response.slice(0, 120) : '';
+
+  const isAccepted = Boolean(
+    result &&
+    normalizedTo &&
+    rejected.length === 0 &&
+    pending.length === 0 &&
+    accepted.includes(normalizedTo)
+  );
+
+  if (!isAccepted) {
+    console.error('[EMAIL] Provider did not accept recipient:', {
+      recipient: maskEmail(to),
+      acceptedCount: accepted.length,
+      rejectedCount: rejected.length,
+      pendingCount: pending.length,
+      response: responseStr || 'no-response',
+    });
+    const rejErr = new Error('Email provider rejected or did not accept the recipient address.');
+    rejErr.code = 'PROVIDER_REJECTED';
+    rejErr.responseCode = 550;
+    rejErr.response = responseStr;
+    throw rejErr;
+  }
+
+  console.log(
+    `[EMAIL] OTP accepted for ${maskEmail(to)} — MessageId: ${result.messageId || 'n/a'}, Accepted: ${accepted.length}, Pending: ${pending.length}, Response: ${responseStr || 'OK'}`
+  );
   return result;
 }
 

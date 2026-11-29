@@ -13,7 +13,7 @@ const CertificateStudent = require('../models/CertificateStudent');
 const Course = require('../models/Course');
 const ExamCertificate = require('../models/ExamCertificate');
 const EmailOTP = require('../models/EmailOTP');
-const { sendOTPEmail } = require('../services/email.service');
+const emailService = require('../services/email.service');
 
 /**
  * Safe redirect helper for serverless / Vercel environments.
@@ -769,30 +769,44 @@ exports.sendOTP = async (req, res, next) => {
       });
     }
 
-    // Invalidate any previous unused OTPs for this email
-    await EmailOTP.deleteMany({ email: normalizedEmail, verified: false });
-
-    // Generate and store new OTP
+    // Create new OTP record first, then deliver; roll back if provider rejects/fails
     const otp = generateOTP();
-    await EmailOTP.create({
+    const newOtpRecord = await EmailOTP.create({
       email: normalizedEmail,
       otp,
     });
 
-    // Send OTP email
-    await sendOTPEmail(normalizedEmail, otp);
+    try {
+      await emailService.sendOTPEmail(normalizedEmail, otp);
+    } catch (deliveryErr) {
+      await EmailOTP.deleteOne({ _id: newOtpRecord._id }).catch(() => { });
+      const diag = emailService.categorizeSmtpError(deliveryErr);
+      console.error(`[Certificate OTP] Send failed [CATEGORY: ${diag.category}]: ${diag.description}`);
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to deliver OTP email. Please verify your email address or try again later.',
+      });
+    }
+
+    // Clean up previous unverified OTPs only after provider accepts delivery
+    await EmailOTP.deleteMany({
+      email: normalizedEmail,
+      verified: false,
+      _id: { $ne: newOtpRecord._id },
+    });
 
     // Store email in session for the verification step
     req.session.otpPendingEmail = normalizedEmail;
 
-    console.log(`[OTP] Sent to ${normalizedEmail}`);
+    console.log(`[Certificate OTP] Sent to ${emailService.maskEmail(normalizedEmail)}`);
 
     return res.status(200).json({
       success: true,
       message: 'OTP sent successfully! Check your email inbox (and spam folder).',
     });
   } catch (err) {
-    console.error('[OTP] Send error:', err);
+    const diag = emailService.categorizeSmtpError(err);
+    console.error(`[Certificate OTP] Unexpected send error [CATEGORY: ${diag.category}]: ${diag.description}`);
     return res.status(500).json({
       success: false,
       message: 'Failed to send OTP. Please try again later.',
@@ -852,10 +866,6 @@ exports.verifyOTP = async (req, res, next) => {
       Buffer.from(storedOtp)
     );
 
-    console.log('Stored OTP:', storedOtp);
-    console.log('Entered OTP:', enteredOtp);
-    console.log('OTP MATCH:', result);
-
     if (!result) {
       const remaining = otpRecord.maxAttempts - otpRecord.attempts;
       return res.status(400).json({
@@ -892,7 +902,7 @@ exports.verifyOTP = async (req, res, next) => {
     });
     console.log('After save:', req.session);
 
-    console.log(`[OTP] Verified for ${normalizedEmail}`);
+    console.log(`[Certificate OTP] Verified for ${emailService.maskEmail(normalizedEmail)}`);
 
     return res.status(200).json({
       success: true,
@@ -938,27 +948,41 @@ exports.resendOTP = async (req, res, next) => {
       });
     }
 
-    // Invalidate old OTPs
-    await EmailOTP.deleteMany({ email: normalizedEmail, verified: false });
-
-    // Generate new OTP
+    // Create new OTP record first, then deliver; roll back if provider rejects/fails
     const otp = generateOTP();
-    await EmailOTP.create({
+    const newOtpRecord = await EmailOTP.create({
       email: normalizedEmail,
       otp,
     });
 
-    // Send
-    await sendOTPEmail(normalizedEmail, otp);
+    try {
+      await emailService.sendOTPEmail(normalizedEmail, otp);
+    } catch (deliveryErr) {
+      await EmailOTP.deleteOne({ _id: newOtpRecord._id }).catch(() => { });
+      const diag = emailService.categorizeSmtpError(deliveryErr);
+      console.error(`[Certificate OTP] Resend failed [CATEGORY: ${diag.category}]: ${diag.description}`);
+      return res.status(500).json({
+        success: false,
+        message: 'Failed to deliver OTP email. Please try again later.',
+      });
+    }
 
-    console.log(`[OTP] Resent to ${normalizedEmail}`);
+    // Clean up older unverified OTPs only after successful acceptance
+    await EmailOTP.deleteMany({
+      email: normalizedEmail,
+      verified: false,
+      _id: { $ne: newOtpRecord._id },
+    });
+
+    console.log(`[Certificate OTP] Resent to ${emailService.maskEmail(normalizedEmail)}`);
 
     return res.status(200).json({
       success: true,
       message: 'New OTP sent successfully!',
     });
   } catch (err) {
-    console.error('[OTP] Resend error:', err);
+    const diag = emailService.categorizeSmtpError(err);
+    console.error(`[Certificate OTP] Unexpected resend error [CATEGORY: ${diag.category}]: ${diag.description}`);
     return res.status(500).json({
       success: false,
       message: 'Failed to resend OTP. Please try again.',

@@ -17,11 +17,13 @@ const mongoose = require('mongoose');
 const QRCode = require('qrcode');
 
 // Stub email delivery BEFORE loading certificate.controller via app
+const nodemailer = require('nodemailer');
 const emailService = require('../services/email.service');
-emailService.sendOTPEmail = async (email, otp) => {
-  console.log(`  [Cert Test Mock] OTP ${otp} for ${email}`);
-  return { messageId: 'mock-cert-test' };
+const realSendOTPEmail = emailService.sendOTPEmail;
+const mockSendOTPEmail = async (email) => {
+  return { messageId: 'mock-cert-test', accepted: [email], rejected: [] };
 };
+emailService.sendOTPEmail = mockSendOTPEmail;
 
 const connectDB = require('../config/db');
 const app = require('../app');
@@ -614,6 +616,218 @@ async function runCertificateRegressionTests() {
     assert.strictEqual(missingStatusDlRes.statusCode, 403, 'Missing status must not be treated as valid');
     assert.ok(!(missingStatusDlRes.headers['content-type'] || '').includes('application/pdf'));
     console.log('  ✔ 9d Passed: Missing ExamCertificate status rejected cleanly (403).');
+
+    // ─── TEST 10: Certificate OTP Delivery Acceptance, Rollback & No Secret Logs ─
+    console.log('\n--- TEST 10: Certificate OTP delivery error propagation & rollback ---');
+    const otpDeliveryEmail = `otp_fail_test_${Date.now()}@example.com`;
+    cleanups.emails.push(otpDeliveryEmail);
+
+    // 10a. Provider rejection (rejected: [recipient], accepted: []) must throw PROVIDER_REJECTED and return HTTP 500
+    const origCreateTransport = nodemailer.createTransport;
+    const origSmtpUser = process.env.SMTP_USER;
+    const origSmtpPass = process.env.SMTP_PASS;
+    process.env.SMTP_USER = 'sender@mathsmanthra.in';
+    process.env.SMTP_PASS = 'dummy-app-pass';
+    emailService.resetTransporter();
+
+    nodemailer.createTransport = () => ({
+      sendMail: async (mailOptions) => ({
+        messageId: 'mock-rejected-1',
+        accepted: [],
+        rejected: [mailOptions.to],
+        response: '550 5.1.1 Recipient rejected',
+      }),
+    });
+    emailService.sendOTPEmail = realSendOTPEmail;
+
+    try {
+      const rejRes = await makeRequest({
+        method: 'POST',
+        path: '/certificate/send-otp',
+        body: { email: otpDeliveryEmail },
+      });
+      assert.strictEqual(rejRes.statusCode, 500, 'Provider rejection must return 500, never 200 "OTP sent"');
+      const rejJson = JSON.parse(rejRes.body);
+      assert.strictEqual(rejJson.success, false);
+      const rolledBack = await EmailOTP.findOne({ email: otpDeliveryEmail });
+      assert.strictEqual(rolledBack, null, 'Failed send must roll back EmailOTP record so retries are not blocked');
+
+      // 10b. Missing SMTP credentials must fail fast with 500 and roll back
+      delete process.env.SMTP_USER;
+      delete process.env.SMTP_PASS;
+      emailService.resetTransporter();
+      const missingRes = await makeRequest({
+        method: 'POST',
+        path: '/certificate/send-otp',
+        body: { email: otpDeliveryEmail },
+      });
+      assert.strictEqual(missingRes.statusCode, 500, 'Missing SMTP config must return 500');
+      assert.strictEqual(JSON.parse(missingRes.body).success, false);
+      assert.strictEqual(await EmailOTP.findOne({ email: otpDeliveryEmail }), null);
+
+      // 10c. Detailed recipient delivery acceptance validation in sendOTPEmail
+      // 1) Intended recipient accepted -> success
+      process.env.SMTP_USER = 'sender@mathsmanthra.in';
+      process.env.SMTP_PASS = 'dummy-app-pass';
+      emailService.resetTransporter();
+      nodemailer.createTransport = () => ({
+        sendMail: async (mailOptions) => ({
+          messageId: 'mock-accepted-1',
+          accepted: [mailOptions.to],
+          rejected: [],
+          pending: [],
+          response: '250 2.0.0 OK',
+        }),
+      });
+
+      const sendAcceptedDirect = await emailService.sendOTPEmail(otpDeliveryEmail, '123456');
+      assert.strictEqual(sendAcceptedDirect.messageId, 'mock-accepted-1');
+
+      // 2) Accepted list contains a different recipient -> failure
+      emailService.resetTransporter();
+      nodemailer.createTransport = () => ({
+        sendMail: async () => ({
+          messageId: 'mock-accepted-diff',
+          accepted: ['different_student@example.com'],
+          rejected: [],
+          pending: [],
+          response: '250 2.0.0 OK',
+        }),
+      });
+      await assert.rejects(
+        async () => {
+          await emailService.sendOTPEmail(otpDeliveryEmail, '123456');
+        },
+        (err) => {
+          assert.strictEqual(err.code, 'PROVIDER_REJECTED');
+          assert.strictEqual(err.responseCode, 550);
+          return true;
+        },
+        'Must reject when accepted list contains a different recipient'
+      );
+
+      // 3) Intended recipient is pending -> failure
+      emailService.resetTransporter();
+      nodemailer.createTransport = () => ({
+        sendMail: async (mailOptions) => ({
+          messageId: 'mock-pending-1',
+          accepted: [],
+          rejected: [],
+          pending: [mailOptions.to],
+          response: '451 4.4.0 Message pending',
+        }),
+      });
+      await assert.rejects(
+        async () => {
+          await emailService.sendOTPEmail(otpDeliveryEmail, '123456');
+        },
+        (err) => {
+          assert.strictEqual(err.code, 'PROVIDER_REJECTED');
+          return true;
+        },
+        'Must reject when recipient is in pending list'
+      );
+
+      // 4) Intended recipient rejected -> failure
+      emailService.resetTransporter();
+      nodemailer.createTransport = () => ({
+        sendMail: async (mailOptions) => ({
+          messageId: 'mock-rejected-1',
+          accepted: [],
+          rejected: [mailOptions.to],
+          pending: [],
+          response: '550 5.1.1 User unknown',
+        }),
+      });
+      await assert.rejects(
+        async () => {
+          await emailService.sendOTPEmail(otpDeliveryEmail, '123456');
+        },
+        (err) => {
+          assert.strictEqual(err.code, 'PROVIDER_REJECTED');
+          return true;
+        },
+        'Must reject when recipient is rejected'
+      );
+
+      // End-to-end /send-otp with valid acceptance
+      emailService.resetTransporter();
+      nodemailer.createTransport = () => ({
+        sendMail: async (mailOptions) => ({
+          messageId: 'mock-accepted-e2e',
+          accepted: [mailOptions.to],
+          rejected: [],
+          pending: [],
+          response: '250 2.0.0 OK',
+        }),
+      });
+
+      const okRes = await makeRequest({
+        method: 'POST',
+        path: '/certificate/send-otp',
+        body: { email: otpDeliveryEmail },
+      });
+      assert.strictEqual(okRes.statusCode, 200, 'Accepted SMTP response must return 200');
+      assert.strictEqual(JSON.parse(okRes.body).success, true);
+
+      const storedDoc = await EmailOTP.findOne({ email: otpDeliveryEmail, verified: false }).sort({ createdAt: -1 });
+      assert.ok(storedDoc, 'OTP record persisted on accepted delivery');
+
+      const logsDuringVerify = [];
+      const origLog = console.log;
+      console.log = (...args) => {
+        logsDuringVerify.push(args.join(' '));
+        origLog.apply(console, args);
+      };
+      try {
+        const verifyOkRes = await makeRequest({
+          method: 'POST',
+          path: '/certificate/verify-otp',
+          body: { email: otpDeliveryEmail, otp: storedDoc.otp },
+          cookies: okRes.cookies,
+        });
+        assert.strictEqual(verifyOkRes.statusCode, 200);
+        assert.ok(
+          !logsDuringVerify.join('\n').includes(storedDoc.otp),
+          'Production verifyOTP must never log the raw OTP code'
+        );
+      } finally {
+        console.log = origLog;
+      }
+
+      // 10d. resend-otp failure rolls back new OTP and preserves prior OTP
+      await EmailOTP.deleteMany({ email: otpDeliveryEmail });
+      const oldOtpDoc = await EmailOTP.create({
+        email: otpDeliveryEmail,
+        otp: '123456',
+        verified: false,
+        createdAt: new Date(Date.now() - 75 * 1000),
+      });
+      emailService.resetTransporter();
+      nodemailer.createTransport = () => ({
+        sendMail: async () => {
+          throw new Error('535 Authentication failed');
+        },
+      });
+      const resendFailRes = await makeRequest({
+        method: 'POST',
+        path: '/certificate/resend-otp',
+        body: { email: otpDeliveryEmail },
+      });
+      assert.strictEqual(resendFailRes.statusCode, 500, 'resend-otp provider error must return 500');
+      assert.strictEqual(JSON.parse(resendFailRes.body).success, false);
+      const remainingOtps = await EmailOTP.find({ email: otpDeliveryEmail });
+      assert.strictEqual(remainingOtps.length, 1, 'Failed resend must roll back new OTP and preserve prior OTP');
+      assert.strictEqual(remainingOtps[0]._id.toString(), oldOtpDoc._id.toString());
+
+      console.log('  ✔ Test 10 Passed: Provider rejections/errors return 500, roll back OTPs, and never log OTP secrets.');
+    } finally {
+      nodemailer.createTransport = origCreateTransport;
+      emailService.sendOTPEmail = mockSendOTPEmail;
+      if (origSmtpUser !== undefined) process.env.SMTP_USER = origSmtpUser; else delete process.env.SMTP_USER;
+      if (origSmtpPass !== undefined) process.env.SMTP_PASS = origSmtpPass; else delete process.env.SMTP_PASS;
+      emailService.resetTransporter();
+    }
 
     // Verify MMC-2026-20072 was not modified or duplicated if pre-existing
     if (!created20072) {

@@ -1147,7 +1147,7 @@
 
         const data = await resp.json();
 
-        if (data.success) {
+        if (resp.ok && data.success) {
           currentOTPEmail = email;
           document.getElementById('otpSentEmail').textContent = email;
           showOTPStep(2);
@@ -1156,7 +1156,7 @@
           document.getElementById('otpCode').focus();
           showOTPMessage('<i class="bi bi-check-circle me-1"></i> ' + data.message, 'success');
         } else {
-          showOTPMessage('<i class="bi bi-exclamation-triangle me-1"></i> ' + data.message, 'danger');
+          showOTPMessage('<i class="bi bi-exclamation-triangle me-1"></i> ' + (data.message || 'Failed to send OTP.'), 'danger');
         }
       } catch (err) {
         showOTPMessage('<i class="bi bi-exclamation-triangle me-1"></i> Network error. Please try again.', 'danger');
@@ -1191,7 +1191,7 @@
 
         const data = await resp.json();
 
-        if (data.success) {
+        if (resp.ok && data.success) {
           // Update the hidden form with verified email
           document.getElementById('otpVerifiedEmail').value = currentOTPEmail;
           showOTPStep(3);
@@ -1203,7 +1203,7 @@
             otpTimerInterval = null;
           }
         } else {
-          showOTPMessage('<i class="bi bi-exclamation-triangle me-1"></i> ' + data.message, 'danger');
+          showOTPMessage('<i class="bi bi-exclamation-triangle me-1"></i> ' + (data.message || 'OTP verification failed.'), 'danger');
           otpInput.value = '';
           otpInput.focus();
         }
@@ -1231,13 +1231,13 @@
 
         const data = await resp.json();
 
-        if (data.success) {
+        if (resp.ok && data.success) {
           showOTPMessage('<i class="bi bi-check-circle me-1"></i> ' + data.message, 'success');
           startResendTimer();
           document.getElementById('otpCode').value = '';
           document.getElementById('otpCode').focus();
         } else {
-          showOTPMessage('<i class="bi bi-exclamation-triangle me-1"></i> ' + data.message, 'danger');
+          showOTPMessage('<i class="bi bi-exclamation-triangle me-1"></i> ' + (data.message || 'Failed to resend OTP.'), 'danger');
         }
       } catch (err) {
         showOTPMessage('<i class="bi bi-exclamation-triangle me-1"></i> Network error. Please try again.', 'danger');
