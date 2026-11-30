@@ -9,6 +9,7 @@ const crypto = require('crypto');
 const mongoose = require('mongoose');
 const ejs = require('ejs');
 const QRCode = require('qrcode');
+const PDFDocument = require('pdfkit');
 const CertificateStudent = require('../models/CertificateStudent');
 const Course = require('../models/Course');
 const ExamCertificate = require('../models/ExamCertificate');
@@ -228,6 +229,101 @@ async function getPuppeteer() {
     puppeteerInstance = puppeteerModule.default || puppeteerModule;
   }
   return puppeteerInstance;
+}
+
+/**
+ * Render PDF certificate directly using PDFKit.
+ * Pure Node.js implementation with zero external browser/Chromium binary dependencies.
+ * Reliable in all serverless environments including Vercel Serverless Functions and AWS Lambda.
+ */
+function renderPdfWithPdfKit({ studentName, certificateNumber, issuedDate, completionDate, verifyTarget }) {
+  return new Promise(async (resolve, reject) => {
+    try {
+      const doc = new PDFDocument({
+        size: [841.89, 595.28], // A4 landscape (297mm x 210mm) in PostScript points (72pt/inch)
+        margin: 0,
+        info: {
+          Title: `Certificate - ${certificateNumber}`,
+          Author: 'Maths Manthra Academy',
+          Subject: 'Certificate of Completion',
+        },
+      });
+
+      const chunks = [];
+      doc.on('data', chunk => chunks.push(chunk));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', err => reject(err));
+
+      const mmToPt = 72 / 25.4;
+
+      // 1. Background Certificate Template (full bleed A4 landscape)
+      const bgPath = path.join(__dirname, '../public/images/certificate-template.jpg');
+      if (fs.existsSync(bgPath)) {
+        doc.image(bgPath, 0, 0, { width: 841.89, height: 595.28 });
+      }
+
+      // 2. Verification QR Code PNG
+      try {
+        const verifyUrl = String(verifyTarget || '').startsWith('http')
+          ? verifyTarget
+          : `https://recap.mathsmanthra.in/verify/${encodeURIComponent(verifyTarget || '')}`;
+        const qrPngBuffer = await QRCode.toBuffer(verifyUrl, {
+          type: 'png',
+          margin: 1,
+          width: 300,
+          errorCorrectionLevel: 'M',
+        });
+        doc.image(qrPngBuffer, 20.7 * mmToPt, 64.0 * mmToPt, {
+          width: 36.0 * mmToPt,
+          height: 36.0 * mmToPt,
+        });
+      } catch (qrErr) {
+        console.warn('[Certificate PDF] QR code generation skipped:', qrErr.message);
+      }
+
+      // 3. Student Name (Centered horizontally at 148.5mm, baseline ~108.5mm)
+      doc.fillColor('#0b1f3a');
+      doc.font('Times-BoldItalic');
+      doc.fontSize(38);
+      doc.text(studentName || 'Student', 0, 93 * mmToPt, {
+        align: 'center',
+        width: 841.89,
+      });
+
+      // 4. Issued Date (Centered on left date line: 93.6mm, baseline ~151.8mm)
+      doc.fillColor('#1a1a2e');
+      doc.font('Helvetica-Bold');
+      doc.fontSize(10);
+      doc.text(issuedDate || '', (93.6 - 25) * mmToPt, 147.5 * mmToPt, {
+        align: 'center',
+        width: 50 * mmToPt,
+      });
+
+      // 5. Signature Image (Centered on right signature line: 201.7mm, width: 44mm)
+      const sigPath = path.join(__dirname, '../public/images/Signature_smija.png');
+      if (fs.existsSync(sigPath)) {
+        doc.image(sigPath, (201.7 - 22) * mmToPt, (154.5 - 18) * mmToPt, {
+          width: 44 * mmToPt,
+        });
+      }
+
+      // 6. Certificate ID (left: 44.5mm, top: 173.4mm)
+      doc.fillColor('#0b1f3a');
+      doc.font('Courier-Bold');
+      doc.fontSize(9.5);
+      doc.text(certificateNumber || '', 44.5 * mmToPt, 173.4 * mmToPt);
+
+      // 7. Date of Completion (left: 53.5mm, top: 180.8mm)
+      doc.fillColor('#0b1f3a');
+      doc.font('Helvetica-Bold');
+      doc.fontSize(9.5);
+      doc.text(completionDate || 'Date Not Assigned', 53.5 * mmToPt, 180.8 * mmToPt);
+
+      doc.end();
+    } catch (err) {
+      reject(err);
+    }
+  });
 }
 
 const OTP_SESSION_TIMEOUT = 5 * 60 * 1000; // 5 minutes
@@ -619,78 +715,103 @@ exports.downloadCertificate = async (req, res, next) => {
     const issuedDate = formatShortDate(resolved.issuedDate);
     const completionDate = formatLongDate(resolved.completionDateValue, 'Date Not Assigned');
 
-    // Verification URL for QR code (safely defaults to '' if QR generation fails)
-    const qrCodeSvg = await generateSafeQrSvg(req, resolved.verifyTarget);
-
-    // Template assets
-    const { bgDataUri, sigDataUri } = getCertificateAssets();
-
-    // Render HTML template
-    const templatePath = path.join(__dirname, '../views/course/certificate-pdf.ejs');
-    const html = await ejs.renderFile(templatePath, {
-      bgImagePath: bgDataUri || '',
-      signaturePath: sigDataUri || '',
-      qrCode: qrCodeSvg || '',
-      studentName: resolved.studentName,
-      issuedDate,
-      certificateNumber: resolved.certificateNumber,
-      completionDate,
-    });
-
-    // ── Launch Puppeteer ──
-    const puppeteer = await getPuppeteer();
-
-    // Auto-detect Chromium: use system binary in production (Docker Alpine),
-    // or @sparticuz/chromium on Vercel/Lambda if available,
-    // fall back to Puppeteer's bundled Chromium in development.
-    const launchOptions = {
-      headless: true,
-      args: [
-        '--no-sandbox',
-        '--disable-setuid-sandbox',
-        '--disable-dev-shm-usage',
-        '--disable-gpu',
-      ],
-      timeout: 30000,
-    };
-
-    // 1. Check for system Chromium (production Docker container)
+    // ── Generate PDF ──
+    // Prefer PDFKit in serverless (e.g. Vercel) or when Chromium binary is absent,
+    // ensuring fast, deterministic, zero-crash PDF generation.
+    // When Chromium is present, Puppeteer can also be used, with automatic fallback to PDFKit.
+    let pdfBuffer = null;
+    const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
     const systemChromium = '/usr/bin/chromium-browser';
-    if (fs.existsSync(systemChromium)) {
-      launchOptions.executablePath = systemChromium;
-    } else {
-      // 2. Check for @sparticuz/chromium if running in AWS Lambda / Vercel Serverless
+    const hasSystemChromium = fs.existsSync(systemChromium);
+
+    if (isServerless && !hasSystemChromium) {
+      // Pure Node.js PDFKit renderer — no browser process needed in serverless
       try {
-        const chromium = require('@sparticuz/chromium');
-        if (chromium && (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME)) {
-          launchOptions.executablePath = await chromium.executablePath();
-          launchOptions.args = chromium.args || launchOptions.args;
-          launchOptions.headless = chromium.headless !== undefined ? chromium.headless : true;
+        pdfBuffer = await renderPdfWithPdfKit({
+          studentName: resolved.studentName,
+          certificateNumber: resolved.certificateNumber,
+          issuedDate,
+          completionDate,
+          verifyTarget: resolved.verifyTarget,
+        });
+      } catch (pdfKitErr) {
+        console.error('[PDF Download] PDFKit generation failed:', pdfKitErr.message);
+        throw pdfKitErr;
+      }
+    } else {
+      // Try Puppeteer with fallback to PDFKit
+      try {
+        // Verification URL for QR code (safely defaults to '' if QR generation fails)
+        const qrCodeSvg = await generateSafeQrSvg(req, resolved.verifyTarget);
+
+        // Template assets
+        const { bgDataUri, sigDataUri } = getCertificateAssets();
+
+        // Render HTML template
+        const templatePath = path.join(__dirname, '../views/course/certificate-pdf.ejs');
+        const html = await ejs.renderFile(templatePath, {
+          bgImagePath: bgDataUri || '',
+          signaturePath: sigDataUri || '',
+          qrCode: qrCodeSvg || '',
+          studentName: resolved.studentName,
+          issuedDate,
+          certificateNumber: resolved.certificateNumber,
+          completionDate,
+        });
+
+        // ── Launch Puppeteer ──
+        const puppeteer = await getPuppeteer();
+        const launchOptions = {
+          headless: true,
+          args: [
+            '--no-sandbox',
+            '--disable-setuid-sandbox',
+            '--disable-dev-shm-usage',
+            '--disable-gpu',
+          ],
+          timeout: 30000,
+        };
+
+        if (hasSystemChromium) {
+          launchOptions.executablePath = systemChromium;
         }
-      } catch (_) {
-        // Fall back to Puppeteer's default bundled Chromium
+
+        browser = await puppeteer.launch(launchOptions);
+        const page = await browser.newPage();
+        await page.setContent(html, {
+          waitUntil: 'networkidle0',
+          timeout: 15000,
+        });
+
+        pdfBuffer = Buffer.from(await page.pdf({
+          format: 'A4',
+          landscape: true,
+          printBackground: true,
+          preferCSSPageSize: true,
+          margin: { top: '0', right: '0', bottom: '0', left: '0' },
+        }));
+
+        await browser.close().catch(() => { });
+        browser = null;
+      } catch (puppeteerErr) {
+        console.warn('[PDF Download] Puppeteer launch/render unavailable, falling back to PDFKit engine:', puppeteerErr.message);
+        if (browser) {
+          await browser.close().catch(() => { });
+          browser = null;
+        }
+        pdfBuffer = await renderPdfWithPdfKit({
+          studentName: resolved.studentName,
+          certificateNumber: resolved.certificateNumber,
+          issuedDate,
+          completionDate,
+          verifyTarget: resolved.verifyTarget,
+        });
       }
     }
 
-    browser = await puppeteer.launch(launchOptions);
-
-    const page = await browser.newPage();
-    await page.setContent(html, {
-      waitUntil: 'networkidle0',
-      timeout: 15000,
-    });
-
-    const pdfBuffer = Buffer.from(await page.pdf({
-      format: 'A4',
-      landscape: true,
-      printBackground: true,
-      preferCSSPageSize: true,
-      margin: { top: '0', right: '0', bottom: '0', left: '0' },
-    }));
-
-    // Close browser immediately after PDF generation
-    await browser.close().catch(() => { });
-    browser = null;
+    if (!pdfBuffer || !Buffer.isBuffer(pdfBuffer) || pdfBuffer.length === 0) {
+      throw new Error('PDF generation produced an empty buffer.');
+    }
 
     // ── Send PDF with maximum browser compatibility headers ──
     const safeFileCert = resolved.certificateNumber.replace(/[^A-Za-z0-9\-_.]/g, '_');

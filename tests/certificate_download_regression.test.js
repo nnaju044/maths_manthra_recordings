@@ -829,6 +829,29 @@ async function runCertificateRegressionTests() {
       emailService.resetTransporter();
     }
 
+    // ─── TEST 11: Vercel Serverless Pure-Node PDFKit Generation ───────────────
+    console.log('\n--- TEST 11: Vercel serverless environment (PDFKit fallback & binary headers) ---');
+    const prevVercelEnv = process.env.VERCEL;
+    try {
+      process.env.VERCEL = '1';
+      const vercelDlRes = await makeRequest({
+        path: `/certificate/download/${encodeURIComponent(examCertNum)}`,
+        cookies: examCookies,
+      });
+      assert.strictEqual(vercelDlRes.statusCode, 200, `Vercel serverless download must return 200 (got ${vercelDlRes.statusCode})`);
+      assert.strictEqual(vercelDlRes.buffer.slice(0, 5).toString(), '%PDF-', 'Must produce valid PDF binary');
+      assert.strictEqual(vercelDlRes.headers['content-type'], 'application/pdf');
+      assert.ok(vercelDlRes.headers['content-disposition'].includes(`MathsManthra-Certificate-${examCertNum}`), 'Content-Disposition header matches');
+      assert.ok(Number(vercelDlRes.headers['content-length']) > 100000, 'Valid certificate size');
+      console.log(`  ✔ Test 11 Passed: Serverless PDF generated without Chromium via PDFKit (${vercelDlRes.buffer.length} bytes).`);
+    } finally {
+      if (prevVercelEnv !== undefined) {
+        process.env.VERCEL = prevVercelEnv;
+      } else {
+        delete process.env.VERCEL;
+      }
+    }
+
     // Verify MMC-2026-20072 was not modified or duplicated if pre-existing
     if (!created20072) {
       const postCheck = await CertificateStudent.findOne({ certificateNumber: 'MMC-2026-20072' }).lean();
