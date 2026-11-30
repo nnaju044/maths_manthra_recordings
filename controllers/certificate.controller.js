@@ -5,6 +5,7 @@
  */
 const path = require('path');
 const fs = require('fs');
+const https = require('https');
 const crypto = require('crypto');
 const mongoose = require('mongoose');
 const ejs = require('ejs');
@@ -232,6 +233,79 @@ async function getPuppeteer() {
 }
 
 /**
+ * Resilient asset loader for serverless environments (Vercel Lambda).
+ * Checks multiple local disk locations (e.g. Lambda root, views/public) and
+ * falls back to HTTPS fetch from production CDN if local filesystem is unavailable.
+ */
+let cachedBgBuffer = null;
+let cachedSigBuffer = null;
+
+function fetchBufferFromUrl(url) {
+  return new Promise((resolve, reject) => {
+    https.get(url, (res) => {
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        return reject(new Error(`HTTPS fetch returned HTTP ${res.statusCode} for ${url}`));
+      }
+      const chunks = [];
+      res.on('data', chunk => chunks.push(chunk));
+      res.on('end', () => resolve(Buffer.concat(chunks)));
+    }).on('error', reject);
+  });
+}
+
+async function loadAssetBuffer(filename, fallbackUrl) {
+  const candidatePaths = [
+    path.join(__dirname, '../public/images', filename),
+    path.join(__dirname, 'public/images', filename),
+    path.join(process.cwd(), 'public/images', filename),
+    path.join(process.cwd(), filename),
+  ];
+
+  for (const candidate of candidatePaths) {
+    try {
+      if (fs.existsSync(candidate)) {
+        const buf = fs.readFileSync(candidate);
+        if (buf && buf.length > 0) {
+          return buf;
+        }
+      }
+    } catch (_) {
+      // Continue to next path candidate
+    }
+  }
+
+  // Network fallback if stripped from serverless bundle
+  if (fallbackUrl) {
+    try {
+      const fetched = await fetchBufferFromUrl(fallbackUrl);
+      if (fetched && fetched.length > 0) {
+        return fetched;
+      }
+    } catch (netErr) {
+      console.warn(`[Asset Loader] Network fallback failed for ${filename}:`, netErr.message);
+    }
+  }
+
+  return null;
+}
+
+async function getCertificateBuffers() {
+  if (!cachedBgBuffer) {
+    cachedBgBuffer = await loadAssetBuffer(
+      'certificate-template.jpg',
+      'https://recap.mathsmanthra.in/images/certificate-template.jpg'
+    );
+  }
+  if (!cachedSigBuffer) {
+    cachedSigBuffer = await loadAssetBuffer(
+      'Signature_smija.png',
+      'https://recap.mathsmanthra.in/images/Signature_smija.png'
+    );
+  }
+  return { bgBuffer: cachedBgBuffer, sigBuffer: cachedSigBuffer };
+}
+
+/**
  * Render PDF certificate directly using PDFKit.
  * Pure Node.js implementation with zero external browser/Chromium binary dependencies.
  * Reliable in all serverless environments including Vercel Serverless Functions and AWS Lambda.
@@ -257,9 +331,13 @@ function renderPdfWithPdfKit({ studentName, certificateNumber, issuedDate, compl
       const mmToPt = 72 / 25.4;
 
       // 1. Background Certificate Template (full bleed A4 landscape)
-      const bgPath = path.join(__dirname, '../public/images/certificate-template.jpg');
-      if (fs.existsSync(bgPath)) {
-        doc.image(bgPath, 0, 0, { width: 841.89, height: 595.28 });
+      try {
+        const { bgBuffer, sigBuffer } = await getCertificateBuffers();
+        if (bgBuffer && Buffer.isBuffer(bgBuffer) && bgBuffer.length > 0) {
+          doc.image(bgBuffer, 0, 0, { width: 841.89, height: 595.28 });
+        }
+      } catch (bgErr) {
+        console.warn('[Certificate PDF] Background image render skipped:', bgErr.message);
       }
 
       // 2. Verification QR Code PNG
@@ -281,9 +359,18 @@ function renderPdfWithPdfKit({ studentName, certificateNumber, issuedDate, compl
         console.warn('[Certificate PDF] QR code generation skipped:', qrErr.message);
       }
 
+      // Safe font loader helper
+      const safeFont = (fontName, fallback = 'Helvetica') => {
+        try {
+          doc.font(fontName);
+        } catch (_) {
+          doc.font(fallback);
+        }
+      };
+
       // 3. Student Name (Centered horizontally at 148.5mm, baseline ~108.5mm)
       doc.fillColor('#0b1f3a');
-      doc.font('Times-BoldItalic');
+      safeFont('Times-BoldItalic', 'Helvetica-Bold');
       doc.fontSize(38);
       doc.text(studentName || 'Student', 0, 93 * mmToPt, {
         align: 'center',
@@ -292,7 +379,7 @@ function renderPdfWithPdfKit({ studentName, certificateNumber, issuedDate, compl
 
       // 4. Issued Date (Centered on left date line: 93.6mm, baseline ~151.8mm)
       doc.fillColor('#1a1a2e');
-      doc.font('Helvetica-Bold');
+      safeFont('Helvetica-Bold');
       doc.fontSize(10);
       doc.text(issuedDate || '', (93.6 - 25) * mmToPt, 147.5 * mmToPt, {
         align: 'center',
@@ -300,22 +387,26 @@ function renderPdfWithPdfKit({ studentName, certificateNumber, issuedDate, compl
       });
 
       // 5. Signature Image (Centered on right signature line: 201.7mm, width: 44mm)
-      const sigPath = path.join(__dirname, '../public/images/Signature_smija.png');
-      if (fs.existsSync(sigPath)) {
-        doc.image(sigPath, (201.7 - 22) * mmToPt, (154.5 - 18) * mmToPt, {
-          width: 44 * mmToPt,
-        });
+      try {
+        const { sigBuffer } = await getCertificateBuffers();
+        if (sigBuffer && Buffer.isBuffer(sigBuffer) && sigBuffer.length > 0) {
+          doc.image(sigBuffer, (201.7 - 22) * mmToPt, (154.5 - 18) * mmToPt, {
+            width: 44 * mmToPt,
+          });
+        }
+      } catch (sigErr) {
+        console.warn('[Certificate PDF] Signature image render skipped:', sigErr.message);
       }
 
       // 6. Certificate ID (left: 44.5mm, top: 173.4mm)
       doc.fillColor('#0b1f3a');
-      doc.font('Courier-Bold');
+      safeFont('Courier-Bold', 'Helvetica-Bold');
       doc.fontSize(9.5);
       doc.text(certificateNumber || '', 44.5 * mmToPt, 173.4 * mmToPt);
 
       // 7. Date of Completion (left: 53.5mm, top: 180.8mm)
       doc.fillColor('#0b1f3a');
-      doc.font('Helvetica-Bold');
+      safeFont('Helvetica-Bold');
       doc.fontSize(9.5);
       doc.text(completionDate || 'Date Not Assigned', 53.5 * mmToPt, 180.8 * mmToPt);
 
@@ -720,7 +811,7 @@ exports.downloadCertificate = async (req, res, next) => {
     // ensuring fast, deterministic, zero-crash PDF generation.
     // When Chromium is present, Puppeteer can also be used, with automatic fallback to PDFKit.
     let pdfBuffer = null;
-    const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+    const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.VERCEL_ENV);
     const systemChromium = '/usr/bin/chromium-browser';
     const hasSystemChromium = fs.existsSync(systemChromium);
 
@@ -735,7 +826,11 @@ exports.downloadCertificate = async (req, res, next) => {
           verifyTarget: resolved.verifyTarget,
         });
       } catch (pdfKitErr) {
-        console.error('[PDF Download] PDFKit generation failed:', pdfKitErr.message);
+        console.error('[PDF Download] PDFKit generation failed:', {
+          message: pdfKitErr.message,
+          code: pdfKitErr.code,
+          stack: pdfKitErr.stack,
+        });
         throw pdfKitErr;
       }
     } else {
@@ -828,7 +923,11 @@ exports.downloadCertificate = async (req, res, next) => {
 
     return res.send(pdfBuffer);
   } catch (err) {
-    console.error('[PDF Download] Error generating certificate:', err.message);
+    console.error('[PDF Download] Error generating certificate:', {
+      message: err.message,
+      code: err.code,
+      stack: err.stack,
+    });
     req.flash('error', 'Failed to generate certificate PDF. Please try again.');
     return safeRedirect(req, res, '/certificate', next);
   } finally {
