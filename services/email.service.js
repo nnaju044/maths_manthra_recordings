@@ -268,18 +268,25 @@ function resetTransporter() {
  *
  * @param {string} to      — Recipient email
  * @param {string} otp     — The 6-digit OTP code
+ * @param {object|string} [options] — Optional { purpose: 'certificate'|'exam', studentName }
  * @returns {Promise<object>} Nodemailer send result
  */
-async function sendOTPEmail(to, otp) {
+async function sendOTPEmail(to, otp, options = {}) {
   const from = resolveSender(process.env.SMTP_USER);
   const appName = process.env.APP_NAME || 'Maths Manthra';
+  const opts = typeof options === 'object' && options !== null ? options : { studentName: options };
+  const isExam = opts.purpose === 'exam';
+  const purposeTitle = isExam ? 'Examination Verification' : 'Certificate Verification';
+  const purposeBody = isExam
+    ? 'Use the following verification code to access your examinations:'
+    : 'Use the following verification code to access your certificates:';
 
   const mailOptions = {
     from,
     to,
-    subject: `${otp} — Your Certificate Verification Code | ${appName}`,
+    subject: `${otp} — Your ${purposeTitle} Code | ${appName}`,
     text: [
-      `Your certificate verification code is: ${otp}`,
+      `Your ${purposeTitle.toLowerCase()} code is: ${otp}`,
       '',
       'This code expires in 10 minutes.',
       'If you did not request this code, please ignore this email.',
@@ -297,13 +304,13 @@ async function sendOTPEmail(to, otp) {
           <div style="background:linear-gradient(135deg,#667eea 0%,#764ba2 100%);padding:32px 24px;text-align:center;">
             <div style="font-size:36px;margin-bottom:8px;">🎓</div>
             <h1 style="color:#ffffff;font-size:22px;margin:0;font-weight:700;">${appName}</h1>
-            <p style="color:rgba(255,255,255,0.85);font-size:13px;margin:6px 0 0;">Certificate Verification</p>
+            <p style="color:rgba(255,255,255,0.85);font-size:13px;margin:6px 0 0;">${purposeTitle}</p>
           </div>
 
           <!-- Body -->
           <div style="padding:32px 24px;">
             <p style="color:#333;font-size:15px;line-height:1.6;margin:0 0 24px;">
-              Use the following verification code to access your certificates:
+              ${purposeBody}
             </p>
 
             <!-- OTP Box -->
@@ -379,7 +386,7 @@ async function sendOTPEmail(to, otp) {
   }
 
   console.log(
-    `[EMAIL] OTP accepted for ${maskEmail(to)} — MessageId: ${result.messageId || 'n/a'}, Accepted: ${accepted.length}, Pending: ${pending.length}, Response: ${responseStr || 'OK'}`
+    `[EMAIL] OTP accepted for ${maskEmail(to)} — MessageId: ${result.messageId || 'n/a'}, Accepted: ${accepted.length}, Rejected: ${rejected.length}, Pending: ${pending.length}, Response: ${responseStr || 'OK'}`
   );
   return result;
 }

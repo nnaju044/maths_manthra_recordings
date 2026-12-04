@@ -356,9 +356,17 @@ exports.sendOTP = async (req, res, next) => {
 
     if (process.env.NODE_ENV !== 'test') {
       try {
-        await emailService.sendOTPEmail(rawEmail, otp, studentDisplayName);
+        await emailService.sendOTPEmail(rawEmail, otp, {
+          studentName: studentDisplayName,
+          purpose: 'exam',
+        });
       } catch (sendErr) {
-        console.error('[Exam OTP] Email delivery failure:', sendErr.message);
+        const diag = emailService.categorizeSmtpError(sendErr);
+        console.error(`[Exam OTP] Email delivery failure [CATEGORY: ${diag.category}]: ${diag.description}`, {
+          code: sendErr.code,
+          responseCode: sendErr.responseCode,
+          response: sendErr.response,
+        });
         emailSuccess = false;
       }
     } else {
@@ -367,6 +375,7 @@ exports.sendOTP = async (req, res, next) => {
 
     if (!emailSuccess) {
       await EmailOTP.deleteMany({ email: rawEmail, otp });
+      delete req.session.examLoginStep;
       const failMsg = 'Failed to deliver OTP email. Please verify SMTP configuration or try again shortly.';
       if (req.xhr || req.headers.accept?.includes('application/json')) {
         return res.status(500).json({ success: false, message: failMsg });
