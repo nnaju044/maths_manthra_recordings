@@ -1,25 +1,38 @@
 /**
  * tests/exam_instructions_start_regression.test.js
  * Regression tests for the Examination Instructions & Start flow:
- * 1. Browser (Playwright): checkbox unchecked -> button disabled; checked -> enabled; unchecked -> disabled; reload -> disabled.
- * 2. Backend: expired/unauthenticated session -> rejected; eligible start -> creates attempt; active attempt -> resumes without duplicate.
+ * Renders views/exams/instructions.ejs through Express + express-ejs-layouts
+ * (matching production app.js) and verifies in a real Playwright browser that:
+ * 1. Rendered HTML includes the acknowledgeRules / beginExamBtn script.
+ * 2. Initial state: checkbox unchecked, button disabled.
+ * 3. Checking checkbox enables button immediately.
+ * 4. Unchecking checkbox disables button immediately.
+ * 5. Reloading resets button to disabled.
  */
 const assert = require('assert');
-const http = require('http');
-const fs = require('fs');
+const express = require('express');
+const ejsLayouts = require('express-ejs-layouts');
 const path = require('path');
-const ejs = require('ejs');
 const { chromium } = require('playwright');
 
 async function runBrowserChecks() {
-  console.log('--- PART 1: Playwright Browser Checks for instructions.ejs ---');
-  const layoutTpl = fs.readFileSync('views/layouts/main.ejs', 'utf8');
-  const instrTpl = fs.readFileSync('views/exams/instructions.ejs', 'utf8');
-  const viewsDir = path.join(process.cwd(), 'views');
+  console.log('--- PART 1: Express + express-ejs-layouts + Playwright Browser Checks ---');
 
-  const bodyHtml = ejs.render(
-    instrTpl,
-    {
+  const app = express();
+  app.set('view engine', 'ejs');
+  app.set('views', path.join(process.cwd(), 'views'));
+  app.use(ejsLayouts);
+  app.set('layout', 'layouts/main');
+  app.set('layout extractScripts', true);
+
+  app.get('/test-instructions', (req, res) => {
+    res.render('exams/instructions', {
+      title: 'Instructions',
+      user: null,
+      success_msg: '',
+      error_msg: '',
+      error: '',
+      currentPath: '/exams/test-exam',
       exam: {
         _id: '507f1f77bcf86cd799439011',
         title: 'Regression Test Exam',
@@ -33,37 +46,23 @@ async function runBrowserChecks() {
       questionsCount: 10,
       eligibility: { eligible: true, attemptsUsed: 0, attemptsRemaining: 3 },
       student: { fullName: 'Test Student', email: 'test@example.com' },
-    },
-    { views: [viewsDir], filename: path.join(viewsDir, 'exams/instructions.ejs') }
-  );
-
-  const fullHtml = ejs.render(
-    layoutTpl,
-    {
-      title: 'Instructions',
-      body: bodyHtml,
-      user: null,
-      success_msg: '',
-      error_msg: '',
-      error: '',
-      currentPath: '/exams/test-exam',
-    },
-    { views: [viewsDir], filename: path.join(viewsDir, 'layouts/main.ejs') }
-  );
-
-  const server = http.createServer((req, res) => {
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-    res.end(fullHtml);
+    });
   });
 
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
   const port = server.address().port;
-  const url = `http://127.0.0.1:${port}/`;
+  const url = `http://127.0.0.1:${port}/test-instructions`;
 
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
     await page.goto(url, { waitUntil: 'domcontentloaded' });
+
+    const html = await page.content();
+    assert.ok(html.includes('acknowledgeRules'), 'Rendered HTML must contain acknowledgeRules handler');
+    assert.ok(html.includes('beginExamBtn'), 'Rendered HTML must contain beginExamBtn handler');
 
     assert.strictEqual(await page.isDisabled('#beginExamBtn'), true, 'Initial button must be disabled');
     assert.strictEqual(await page.isChecked('#acknowledgeRules'), false, 'Initial checkbox must be unchecked');
@@ -79,7 +78,7 @@ async function runBrowserChecks() {
     await page.reload({ waitUntil: 'domcontentloaded' });
     assert.strictEqual(await page.isDisabled('#beginExamBtn'), true, 'Button must be disabled after reload');
 
-    console.log('  ✔ Browser checks passed: initial disabled, check enables, uncheck disables, reload resets.');
+    console.log('  ✔ Browser checks passed: script present in rendered HTML, initial disabled, check enables, uncheck disables, reload resets.');
   } finally {
     await browser.close();
     server.close();
