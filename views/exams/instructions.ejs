@@ -125,9 +125,26 @@
             </form>
 
             <script>
-              document.getElementById('acknowledgeRules').addEventListener('change', function() {
-                document.getElementById('beginExamBtn').disabled = !this.checked;
-              });
+              (function () {
+                var checkbox = document.getElementById('acknowledgeRules');
+                var beginBtn = document.getElementById('beginExamBtn');
+                if (!checkbox || !beginBtn) return;
+
+                function syncBeginButton() {
+                  var enabled = Boolean(checkbox.checked);
+                  beginBtn.disabled = !enabled;
+                  if (enabled) {
+                    beginBtn.removeAttribute('disabled');
+                  } else {
+                    beginBtn.setAttribute('disabled', 'disabled');
+                  }
+                }
+
+                checkbox.addEventListener('change', syncBeginButton);
+                checkbox.addEventListener('input', syncBeginButton);
+                window.addEventListener('pageshow', syncBeginButton);
+                syncBeginButton();
+              })();
             </script>
           <% } else { %>
             <div class="alert alert-warning border-warning d-flex align-items-center gap-2">
