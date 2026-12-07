@@ -831,7 +831,7 @@ exports.showRunner = async (req, res) => {
       // Auto-finalize expired attempt immediately
       await finalizeAttempt(attempt._id, 'expired');
       req.flash('info', 'Time expired! Your examination was automatically submitted.');
-      return res.redirect(`/exams/${exam.slug}/result/${attempt._id}`);
+      return res.redirect(`/exams/results/${attempt._id}`);
     }
 
     // Fetch previously saved responses for recovery
