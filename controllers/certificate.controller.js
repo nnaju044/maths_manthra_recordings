@@ -72,7 +72,7 @@ async function generateSafeQrSvg(req, verifyTarget) {
     const baseUrl = rawAppUrl
       ? rawAppUrl.replace(/\/$/, '')
       : (host ? `${req.protocol || 'https'}://${host}` : '');
-    const verifyUrl = `${baseUrl}/verify/${encodeURIComponent(cleanTarget)}`;
+    const verifyUrl = `${baseUrl}/certificate/verify/${encodeURIComponent(cleanTarget)}`;
     return await QRCode.toString(verifyUrl, {
       type: 'svg',
       margin: 1,
@@ -344,7 +344,7 @@ function renderPdfWithPdfKit({ studentName, certificateNumber, issuedDate, compl
       try {
         const verifyUrl = String(verifyTarget || '').startsWith('http')
           ? verifyTarget
-          : `https://recap.mathsmanthra.in/verify/${encodeURIComponent(verifyTarget || '')}`;
+          : `https://recap.mathsmanthra.in/certificate/verify/${encodeURIComponent(verifyTarget || '')}`;
         const qrPngBuffer = await QRCode.toBuffer(verifyUrl, {
           type: 'png',
           margin: 1,
@@ -934,6 +934,64 @@ exports.downloadCertificate = async (req, res, next) => {
     if (browser) {
       await browser.close().catch(() => { });
     }
+  }
+};
+
+/**
+ * GET /certificate/verify/:certificateId
+ * Dedicated public certificate verification page (no login required, no PII exposed).
+ */
+exports.verifyCertificatePublicPage = async (req, res) => {
+  try {
+    const rawId = (req.params.certificateId || '').trim();
+    if (!rawId) {
+      return res.status(404).render('course/certificate-verify', {
+        layout: false,
+        isValid: false,
+        statusLabel: 'Invalid Certificate',
+        errorMessage: 'No certificate ID was provided.',
+      });
+    }
+
+    const resolved = await resolveCertificateRecord(rawId);
+
+    if (resolved.kind === 'revoked') {
+      return res.status(403).render('course/certificate-verify', {
+        layout: false,
+        isValid: false,
+        statusLabel: 'Invalid Certificate (Revoked)',
+        errorMessage: resolved.message,
+      });
+    }
+
+    if (resolved.kind === 'invalid_status' || resolved.kind === 'missing_relation' || resolved.kind === 'not_found') {
+      return res.status(404).render('course/certificate-verify', {
+        layout: false,
+        isValid: false,
+        statusLabel: 'Invalid Certificate',
+        errorMessage: resolved.message || `No valid certificate found for "${rawId}".`,
+      });
+    }
+
+    return res.status(200).render('course/certificate-verify', {
+      layout: false,
+      isValid: true,
+      statusLabel: 'Valid Certificate',
+      certificate: {
+        studentName: resolved.studentName,
+        certificateNumber: resolved.certificateNumber,
+        courseTitle: resolved.courseTitle,
+        issuedDate: formatLongDate(resolved.issuedDate, formatShortDate(resolved.issuedDate)),
+      },
+    });
+  } catch (err) {
+    console.error('[Certificate Public Verify] Error:', err.message);
+    return res.status(500).render('course/certificate-verify', {
+      layout: false,
+      isValid: false,
+      statusLabel: 'Verification Unavailable',
+      errorMessage: 'Unable to verify this certificate right now. Please try again later.',
+    });
   }
 };
 
