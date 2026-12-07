@@ -35,11 +35,11 @@ async function runExamOtpEmailTests() {
     );
     console.log('  ✔ Test 1 Passed: Missing SMTP config throws MISSING_CONFIG.');
 
-    // Configure mock SMTP env
-    process.env.SMTP_USER = 'sender@mathsmanthra.in';
-    process.env.SMTP_PASS = 'test-app-password';
-    process.env.SMTP_HOST = 'smtp.gmail.com';
-    process.env.SMTP_PORT = '587';
+    // Configure mock Brevo SMTP env
+    process.env.BREVO_SMTP_LOGIN = 'sender@mathsmanthra.in';
+    process.env.BREVO_SMTP_KEY = 'test-brevo-key';
+    process.env.BREVO_FROM_EMAIL = 'noreply@mathsmanthra.in';
+    process.env.BREVO_FROM_NAME = 'Maths Manthra';
 
     // 2. Accepted recipient with exam purpose
     console.log('--- TEST 2: Accepted recipient with exam purpose ---');

@@ -20,26 +20,19 @@ function maskEmail(email) {
 }
 
 /**
- * Resolve SMTP transport configuration from environment variables.
- * Automatically aligns port and secure TLS mode when SMTP_SECURE is omitted:
- * - Port 465 uses direct implicit TLS (secure: true)
- * - Port 587 uses opportunistic STARTTLS (secure: false)
- * Preserves explicit SMTP_SECURE setting when provided.
+ * Resolve Brevo SMTP transport configuration from environment variables.
+ * Uses Brevo SMTP relay (smtp-relay.brevo.com:587, STARTTLS secure=false).
+ * Does not silently fall back to any previous SMTP provider.
  */
 function resolveSmtpConfig() {
-  const host = (process.env.SMTP_HOST || 'smtp.gmail.com').trim();
-  const port = parseInt(process.env.SMTP_PORT, 10) || 587;
-  const user = (process.env.SMTP_USER || '').trim();
-  const pass = (process.env.SMTP_PASS || '').trim();
+  const host = 'smtp-relay.brevo.com';
+  const port = 587;
+  const secure = false;
+  const user = (process.env.BREVO_SMTP_LOGIN || '').trim();
+  const pass = (process.env.BREVO_SMTP_KEY || '').trim();
+  const fromEmail = (process.env.BREVO_FROM_EMAIL || '').trim();
 
-  let secure;
-  if (process.env.SMTP_SECURE !== undefined && process.env.SMTP_SECURE !== '') {
-    secure = process.env.SMTP_SECURE === 'true' || process.env.SMTP_SECURE === true;
-  } else {
-    secure = (port === 465);
-  }
-
-  const isConfigured = Boolean(user && pass);
+  const isConfigured = Boolean(user && pass && fromEmail);
 
   return {
     host,
@@ -47,27 +40,23 @@ function resolveSmtpConfig() {
     secure,
     user,
     pass,
+    fromEmail,
     isConfigured,
   };
 }
 
 /**
- * Resolve the sender "From" address with safe fallbacks:
- * 1. SMTP_FROM (primary)
- * 2. EMAIL_FROM (documented .env.example fallback)
- * 3. "${APP_NAME}" <${SMTP_USER}> (standard sender fallback)
- * 4. Default no-reply address
+ * Resolve the sender "From" address using verified Brevo sender variables:
+ * - BREVO_FROM_EMAIL (required)
+ * - BREVO_FROM_NAME (defaults to "Maths Manthra")
  */
-function resolveSender(smtpUser) {
-  const fromVar = (process.env.SMTP_FROM || process.env.EMAIL_FROM || '').trim();
-  if (fromVar) {
-    return fromVar;
+function resolveSender() {
+  const fromEmail = (process.env.BREVO_FROM_EMAIL || '').trim();
+  const fromName = (process.env.BREVO_FROM_NAME || 'Maths Manthra').trim();
+  if (!fromEmail) {
+    return `"${fromName}" <noreply@mathsmanthra.in>`;
   }
-  const appName = (process.env.APP_NAME || 'Maths Manthra').trim();
-  if (smtpUser) {
-    return `"${appName}" <${smtpUser}>`;
-  }
-  return `"${appName}" <noreply@mathsmanthra.com>`;
+  return `"${fromName}" <${fromEmail}>`;
 }
 
 /**
@@ -218,7 +207,7 @@ function createTransporter() {
   }
 
   if (!config.isConfigured) {
-    const err = new Error('SMTP credentials are not configured in environment variables (SMTP_USER / SMTP_PASS).');
+    const err = new Error('Brevo SMTP credentials are not configured in environment variables (BREVO_SMTP_LOGIN / BREVO_SMTP_KEY / BREVO_FROM_EMAIL).');
     err.code = 'MISSING_CONFIG';
     err.diagnostic = 'MISSING_CONFIG';
     throw err;
@@ -406,9 +395,28 @@ async function verifyConnection() {
   }
 }
 
+/**
+ * Startup configuration check that reports missing SMTP variables without printing secrets.
+ */
+function checkSmtpConfig() {
+  const missing = [];
+  if (!process.env.BREVO_SMTP_LOGIN) missing.push('BREVO_SMTP_LOGIN');
+  if (!process.env.BREVO_SMTP_KEY) missing.push('BREVO_SMTP_KEY');
+  if (!process.env.BREVO_FROM_EMAIL) missing.push('BREVO_FROM_EMAIL');
+
+  const config = resolveSmtpConfig();
+  if (missing.length > 0) {
+    console.warn('[EMAIL STARTUP] Missing Brevo SMTP environment variables:', missing.join(', '));
+  } else {
+    console.log(`[EMAIL STARTUP] Brevo SMTP configured (${config.host}:${config.port}, secure=${config.secure})`);
+  }
+  return { ok: config.isConfigured, missing };
+}
+
 module.exports = {
   sendOTPEmail,
   verifyConnection,
+  checkSmtpConfig,
   resolveSmtpConfig,
   resolveSender,
   categorizeSmtpError,
