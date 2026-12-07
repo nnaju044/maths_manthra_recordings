@@ -389,7 +389,7 @@ exports.sendOTP = async (req, res, next) => {
     req.session.examTargetStudentId = studentRecord._id.toString();
     req.session.examLoginStep = 'otp';
 
-    const okMsg = `Verification code sent to ${maskEmail(rawEmail)}. Valid for 10 minutes.`;
+    const okMsg = `Email request accepted for verification code to ${maskEmail(rawEmail)}. Valid for 10 minutes.`;
     if (req.xhr || req.headers.accept?.includes('application/json')) {
       return res.json({ success: true, message: okMsg });
     }
@@ -593,7 +593,7 @@ exports.showInstructions = async (req, res) => {
 
     // If student already has an active in_progress attempt for this exam, resume directly
     if (eligibility.hasActiveAttempt && eligibility.activeAttemptId) {
-      return res.redirect(`/exams/${exam.slug}/runner`);
+      return res.redirect(303, `/exams/${exam.slug}/runner`);
     }
 
     res.render('exams/instructions', {
@@ -649,7 +649,7 @@ exports.startAttempt = async (req, res) => {
           redirectUrl: `/exams/${exam.slug}/runner`,
         });
       }
-      return res.redirect(`/exams/${exam.slug}/runner`);
+      return res.redirect(303, `/exams/${exam.slug}/runner`);
     }
 
     if (!eligibility.eligible) {
@@ -775,7 +775,7 @@ exports.startAttempt = async (req, res) => {
               redirectUrl: `/exams/${exam.slug}/runner`,
             });
           }
-          return res.redirect(`/exams/${exam.slug}/runner`);
+          return res.redirect(303, `/exams/${exam.slug}/runner`);
         }
       }
       throw createErr;
@@ -788,7 +788,7 @@ exports.startAttempt = async (req, res) => {
         redirectUrl: `/exams/${exam.slug}/runner`,
       });
     }
-    return res.redirect(`/exams/${exam.slug}/runner`);
+    return res.redirect(303, `/exams/${exam.slug}/runner`);
   } catch (err) {
     console.error('startAttempt error:', err);
     if (req.xhr || req.headers.accept?.includes('application/json')) {
