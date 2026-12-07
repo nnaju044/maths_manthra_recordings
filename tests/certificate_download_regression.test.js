@@ -667,10 +667,12 @@ async function runCertificateRegressionTests() {
 
       // 10c. Detailed recipient delivery acceptance validation in sendOTPEmail
       // 1) Intended recipient accepted -> success
-      process.env.BREVO_SMTP_LOGIN = 'sender@mathsmanthra.in';
-      process.env.BREVO_SMTP_KEY = 'dummy-brevo-smtp-key';
-      process.env.BREVO_FROM_EMAIL = 'noreply@mathsmanthra.in';
-      process.env.BREVO_FROM_NAME = 'Maths Manthra';
+      process.env.SMTP_HOST = 'smtp-relay.brevo.com';
+      process.env.SMTP_PORT = '587';
+      process.env.SMTP_SECURE = 'false';
+      process.env.SMTP_USER = 'sender@mathsmanthra.in';
+      process.env.SMTP_PASS = 'dummy-brevo-smtp-key';
+      process.env.SMTP_FROM = 'noreply@mathsmanthra.in';
       emailService.resetTransporter();
       nodemailer.createTransport = () => ({
         sendMail: async (mailOptions) => ({
