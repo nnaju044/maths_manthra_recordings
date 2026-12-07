@@ -66,6 +66,26 @@
   </script>
 
   <style>
+    /* Mobile QR-scanner CSS fallback when external Tailwind CDN is blocked or slow */
+    html, body {
+      margin: 0;
+      padding: 0;
+      background-color: #f8fafc;
+      color: #1e293b;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    img { max-width: 100%; height: auto; }
+    .max-w-5xl, .max-w-4xl, .max-w-3xl, .max-w-2xl {
+      width: 100%;
+      margin-left: auto;
+      margin-right: auto;
+      box-sizing: border-box;
+    }
+    .bg-white { background-color: #ffffff; }
+    .rounded-2xl, .rounded-xl { border-radius: 14px; }
+    .border { border: 1px solid #e2e8f0; }
+
     /* Print Optimization for Academic Progress Report / Certificate PDF */
     @media print {
       body {

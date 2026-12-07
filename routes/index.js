@@ -23,15 +23,12 @@ router.get('/exam/:publicToken', examStudentCtrl.showPublicExam);
 
 // ── Public Certificate & Student Verification ─────────────────────────────────
 router.get('/verify', verifyCtrl.showVerifySearch);
-router.get('/verify/:certificateId', (req, res) => {
-  return res.redirect(302, `/certificate/verify/${encodeURIComponent(req.params.certificateId || '')}`);
-});
+router.get('/verify/:studentId', verifyCtrl.verifyCertificatePublic);
 
 // Certificate portal (public, no login required)
 router.get('/certificate', certPublicCtrl.showCertificatePage);
 router.post('/certificate', certPublicCtrl.handleCertificateAction);
 router.post('/certificate/verify', certPublicCtrl.verifyCertificate);
-router.get('/certificate/verify/:certificateId', certPublicCtrl.verifyCertificatePublicPage);
 
 // Student Scores & Performance Evaluation portal (public, no login required)
 router.get('/scores', scoresCtrl.showScoresPage);

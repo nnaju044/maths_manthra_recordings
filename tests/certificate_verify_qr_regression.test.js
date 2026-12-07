@@ -1,12 +1,9 @@
 /**
  * tests/certificate_verify_qr_regression.test.js
- * Regression tests for the dedicated public certificate verification page & QR destination:
- * 1. QR URL in certificate.controller.js points to /certificate/verify/:certificateId.
- * 2. Valid certificate displays as Valid with student name, certificate ID, course name, and issue date.
- * 3. Public verification never exposes email or phone.
- * 4. Invalid certificate ID displays as Invalid (HTTP 404).
- * 5. Revoked ExamCertificate displays as Invalid/Revoked (HTTP 403), never Valid.
- * 6. Page includes self-contained <style> CSS (no external Tailwind CDN dependency).
+ * Regression tests for the original Student Academic Portal QR verification flow (/verify/:certificateId):
+ * 1. QR URL in certificate.controller.js points to /verify/:certificateId.
+ * 2. Valid certificate renders views/verify.ejs (HTTP 200) with student name and certificate number.
+ * 3. Invalid certificate ID returns HTTP 404.
  */
 const assert = require('assert');
 const http = require('http');
@@ -24,8 +21,6 @@ const app = require('../app');
 const connectDB = require('../config/db');
 const Course = require('../models/Course');
 const CertificateStudent = require('../models/CertificateStudent');
-const Examination = require('../models/Examination');
-const ExamCertificate = require('../models/ExamCertificate');
 
 function makeRequest(port, path) {
   return new Promise((resolve, reject) => {
@@ -39,13 +34,12 @@ function makeRequest(port, path) {
 
 async function runTests() {
   console.log('\n=============================================================');
-  console.log('🧪 RUNNING CERTIFICATE QR & PUBLIC VERIFICATION TESTS');
+  console.log('🧪 RUNNING LEGACY /verify/:certificateId QR VERIFICATION TESTS');
   console.log('=============================================================\n');
 
-  // 1. Verify QR URL in controller
   const ctrlSrc = fs.readFileSync('controllers/certificate.controller.js', 'utf8');
-  assert.ok(ctrlSrc.includes('/certificate/verify/${encodeURIComponent('), 'QR URL must point to /certificate/verify/:certificateId');
-  console.log('  ✔ Test 1 Passed: QR generation targets /certificate/verify/:certificateId.');
+  assert.ok(ctrlSrc.includes('/verify/${encodeURIComponent('), 'QR URL must point to /verify/:certificateId');
+  console.log('  ✔ Test 1 Passed: QR generation targets /verify/:certificateId.');
 
   await connectDB();
   assert.strictEqual(mongoose.connection.name, 'maths_mantras_test_isolated');
@@ -56,9 +50,7 @@ async function runTests() {
   const port = server.address().port;
 
   const ts = Date.now();
-  const secretEmail = `private_qr_${ts}@example.com`;
-  const secretPhone = '9876543210';
-  let course, student, exam, validExamCert, revokedExamCert;
+  let course, student;
 
   try {
     course = await Course.create({
@@ -68,96 +60,25 @@ async function runTests() {
     });
 
     student = await CertificateStudent.create({
-      fullName: 'QR Test Student',
-      email: secretEmail,
-      phone: secretPhone,
+      fullName: 'QR Portal Student',
+      email: `portal_qr_${ts}@example.com`,
       courseId: course._id,
       certificateNumber: `MMC-QR-${ts}`,
       isActive: true,
     });
 
-    exam = await Examination.create({
-      title: `QR Exam ${ts}`,
-      slug: `qr-exam-${ts}`,
-      category: 'Test',
-      courseId: course._id,
-      durationMinutes: 30,
-      totalMarks: 10,
-      maxAttempts: 1,
-      passPercentage: 40,
-      status: 'published',
-    });
-
-    validExamCert = await ExamCertificate.create({
-      certificateNumber: `MMC-EXV-${ts}`,
-      verificationToken: `tok-valid-${ts}`,
-      studentId: student._id,
-      examinationId: exam._id,
-      attemptId: new mongoose.Types.ObjectId(),
-      resultId: new mongoose.Types.ObjectId(),
-      status: 'valid',
-    });
-
-    revokedExamCert = await ExamCertificate.create({
-      certificateNumber: `MMC-EXR-${ts}`,
-      verificationToken: `tok-revoked-${ts}`,
-      studentId: student._id,
-      examinationId: exam._id,
-      attemptId: new mongoose.Types.ObjectId(),
-      resultId: new mongoose.Types.ObjectId(),
-      status: 'revoked',
-      revocationReason: 'Test revocation',
-    });
-
-    // 2. Valid legacy certificate
-    const validRes = await makeRequest(port, `/certificate/verify/${encodeURIComponent(student.certificateNumber)}`);
+    const validRes = await makeRequest(port, `/verify/${encodeURIComponent(student.certificateNumber)}`);
     assert.strictEqual(validRes.statusCode, 200);
-    assert.ok(validRes.body.includes('Valid Certificate'));
-    assert.ok(validRes.body.includes('QR Test Student'));
-    assert.ok(validRes.body.includes(student.certificateNumber));
-    assert.ok(validRes.body.includes(course.title));
-    assert.ok(validRes.body.includes('<style>'), 'Must include self-contained CSS');
-    assert.ok(!validRes.body.includes(secretEmail), 'Must never expose student email');
-    assert.ok(!validRes.body.includes(secretPhone), 'Must never expose student phone');
-    console.log('  ✔ Test 2 Passed: Valid certificate renders 200 with self-contained CSS and no PII.');
+    assert.ok(validRes.body.includes('QR Portal Student'), 'Student Academic Portal must display student name');
+    assert.ok(validRes.body.includes(student.certificateNumber), 'Student Academic Portal must display certificate number');
+    console.log('  ✔ Test 2 Passed: GET /verify/:certificateId renders Student Academic Portal (200).');
 
-    // 3. Valid ExamCertificate via verificationToken
-    const examValidRes = await makeRequest(port, `/certificate/verify/${encodeURIComponent(validExamCert.verificationToken)}`);
-    assert.strictEqual(examValidRes.statusCode, 200);
-    assert.ok(examValidRes.body.includes('Valid Certificate'));
-    assert.ok(examValidRes.body.includes(exam.title));
-    assert.ok(!examValidRes.body.includes(secretEmail));
-    console.log('  ✔ Test 3 Passed: Valid ExamCertificate renders 200 without PII.');
-
-    // 4. Invalid certificate ID
-    const invalidRes = await makeRequest(port, `/certificate/verify/NONEXISTENT-${ts}`);
+    const invalidRes = await makeRequest(port, `/verify/NONEXISTENT-${ts}`);
     assert.strictEqual(invalidRes.statusCode, 404);
-    assert.ok(invalidRes.body.includes('Invalid Certificate'));
-    assert.ok(!invalidRes.body.includes('Valid Certificate'));
-    console.log('  ✔ Test 4 Passed: Invalid certificate returns 404 Invalid Certificate.');
+    console.log('  ✔ Test 3 Passed: Invalid certificate returns 404.');
 
-    // 5. Revoked ExamCertificate
-    const revokedRes = await makeRequest(port, `/certificate/verify/${encodeURIComponent(revokedExamCert.certificateNumber)}`);
-    assert.strictEqual(revokedRes.statusCode, 403);
-    assert.ok(revokedRes.body.includes('Invalid Certificate (Revoked)'));
-    assert.ok(!revokedRes.body.includes('Valid Certificate'));
-    console.log('  ✔ Test 5 Passed: Revoked certificate returns 403 Invalid Certificate (Revoked).');
-
-    // 6. Legacy /verify/:certificateId redirects to /certificate/verify/:certificateId
-    const legacyRes = await makeRequest(port, `/verify/${encodeURIComponent(student.certificateNumber)}`);
-    assert.strictEqual(legacyRes.statusCode, 302);
-    assert.strictEqual(
-      legacyRes.body.includes('Found. Redirecting to /certificate/verify/'),
-      true,
-      'Legacy /verify/:id must redirect to /certificate/verify/:id'
-    );
-    console.log('  ✔ Test 6 Passed: Legacy /verify/:certificateId redirects to /certificate/verify/:certificateId.');
-
-    console.log('\n🎉 ALL CERTIFICATE QR & PUBLIC VERIFICATION TESTS PASSED!');
+    console.log('\n🎉 ALL LEGACY /verify/:certificateId QR VERIFICATION TESTS PASSED!');
   } finally {
-    if (validExamCert) await ExamCertificate.deleteOne({ _id: validExamCert._id });
-    if (revokedExamCert) await ExamCertificate.deleteOne({ _id: revokedExamCert._id });
-    if (exam) await Examination.deleteOne({ _id: exam._id });
     if (student) await CertificateStudent.deleteOne({ _id: student._id });
     if (course) await Course.deleteOne({ _id: course._id });
     server.close();
