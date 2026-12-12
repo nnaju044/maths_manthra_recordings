@@ -54,6 +54,7 @@ router.post('/attempt/:attemptId/submit', requireExamStudent, examStudentCtrl.su
 
 // Student Result Route
 router.get('/results/:attemptId', requireExamStudent, examStudentCtrl.showResult);
+router.get('/results/:attemptId/pdf', requireExamStudent, examStudentCtrl.downloadResultPdf);
 
 module.exports = router;
 
