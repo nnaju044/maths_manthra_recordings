@@ -416,6 +416,52 @@ exports.toggleStatus = async (req, res, next) => {
 };
 
 /**
+ * DELETE /admin/questions/:id
+ * Safely deletes a question, or archives it if referenced by existing exams/attempts.
+ */
+exports.destroy = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!/^[0-9a-fA-F]{24}$/.test(String(id || ''))) {
+      return res.status(400).json({ success: false, message: 'Invalid question ID.' });
+    }
+
+    const question = await QuestionBank.findById(id);
+    if (!question) {
+      return res.status(404).json({ success: false, message: 'Question not found.' });
+    }
+
+    const Examination = require('../../models/Examination');
+    const ExamAttempt = require('../../models/ExamAttempt');
+
+    const [usedInExam, usedInAttempt] = await Promise.all([
+      Examination.exists({ selectedQuestions: question._id }),
+      ExamAttempt.exists({ 'questionSnapshot.questionId': question._id }),
+    ]);
+
+    if (usedInExam || usedInAttempt) {
+      question.status = 'archived';
+      await question.save();
+      return res.status(200).json({
+        success: true,
+        archived: true,
+        message: 'Question is used in existing exams/attempts and was safely archived.',
+      });
+    }
+
+    await QuestionBank.deleteOne({ _id: question._id });
+    return res.status(200).json({
+      success: true,
+      archived: false,
+      message: 'Question deleted successfully.',
+    });
+  } catch (err) {
+    console.error('[Question Delete] Error:', err.message);
+    return res.status(500).json({ success: false, message: 'Failed to delete question.' });
+  }
+};
+
+/**
  * GET /admin/questions/template
  * Download Excel template for bulk question imports.
  */

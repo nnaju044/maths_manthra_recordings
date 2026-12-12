@@ -103,6 +103,7 @@ router.post('/questions/import', uploadExcel.single('file'), questionCtrl.postIm
 router.get('/questions/:id/edit', questionCtrl.edit);
 router.post('/questions/:id', upload.single('image'), questionCtrl.update);
 router.post('/questions/:id/toggle-status', questionCtrl.toggleStatus);
+router.delete('/questions/:id', questionCtrl.destroy);
 
 // Examinations Management (support both GET and redirected POST from serverless environments)
 router.get('/examinations', examCtrl.index);

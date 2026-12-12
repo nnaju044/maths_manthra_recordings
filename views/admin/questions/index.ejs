@@ -127,6 +127,15 @@
                         <i class="bi bi-<%= q.status === 'active' ? 'archive' : 'check-circle' %>"></i>
                       </button>
                     </form>
+                    <button
+                      type="button"
+                      class="btn btn-outline-danger btn-sm py-0 px-2 js-delete-question"
+                      title="Delete Question"
+                      data-question-id="<%= q._id %>"
+                      data-question-text="<%= (q.questionText || '').slice(0, 140) %>"
+                    >
+                      <i class="bi bi-trash"></i>
+                    </button>
                   </div>
                 </td>
               </tr>
@@ -159,4 +168,53 @@
     <% } %>
   </div>
 </div>
+
+<div id="questionToastContainer" class="position-fixed bottom-0 end-0 p-3" style="z-index: 1080;"></div>
+
+<script>
+  (function () {
+    function showNotice(message, isError) {
+      var container = document.getElementById('questionToastContainer');
+      if (!container) return;
+      var alert = document.createElement('div');
+      alert.className = 'alert ' + (isError ? 'alert-danger' : 'alert-success') + ' shadow-sm mb-2';
+      alert.setAttribute('role', 'alert');
+      alert.textContent = message;
+      container.appendChild(alert);
+      setTimeout(function () { alert.remove(); }, 4000);
+    }
+
+    document.addEventListener('click', async function (e) {
+      var btn = e.target.closest('.js-delete-question');
+      if (!btn) return;
+
+      var id = btn.getAttribute('data-question-id');
+      var text = btn.getAttribute('data-question-text') || '';
+      var confirmed = window.confirm('Are you sure you want to delete this question?\n\n' + text);
+      if (!confirmed) return;
+
+      var originalHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>';
+
+      try {
+        var resp = await fetch('/admin/questions/' + encodeURIComponent(id), {
+          method: 'DELETE',
+          headers: { 'Accept': 'application/json' },
+        });
+        var data = await resp.json().catch(function () { return {}; });
+        if (!resp.ok || !data.success) {
+          throw new Error(data.message || 'Failed to delete question.');
+        }
+        var row = btn.closest('tr');
+        if (row) row.remove();
+        showNotice(data.message || 'Question deleted successfully.', false);
+      } catch (err) {
+        btn.disabled = false;
+        btn.innerHTML = originalHtml;
+        showNotice(err.message || 'Failed to delete question.', true);
+      }
+    });
+  })();
+</script>
 
