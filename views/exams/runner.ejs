@@ -353,8 +353,8 @@
       const serverExpiresAt = new Date("<%= expiresAt %>").getTime();
 
       // Sanitized questions array & saved responses from server
-      const questions = <%- JSON.stringify(questions) %>;
-      const savedResponses = <%- JSON.stringify(savedResponses) %>;
+      const questions = <% - JSON.stringify(questions) %>;
+      const savedResponses = <% - JSON.stringify(savedResponses) %>;
 
       let currentIndex = 0;
       let remainingSeconds = initialRemainingSeconds;
@@ -550,32 +550,37 @@
           });
         } else if (q.questionType === 'multiple_choice') {
           // Multiple select options
-          const currentArr = Array.isArray(s.answer) ? s.answer : [];
-          (q.options || []).forEach(opt => {
-            const card = document.createElement('div');
-            const isChecked = currentArr.includes(opt.optionId);
-            card.className = `option-card p-3 mb-2.5 d-flex align-items-center gap-3 ${isChecked ? 'selected' : ''}`;
+          const opts = Array.isArray(q.options) ? q.options : [];
+          if (opts.length === 0) {
+            container.innerHTML = '<div class="alert alert-warning small mb-0">No options are configured for this question. Please contact the administrator.</div>';
+          } else {
+            const currentArr = Array.isArray(s.answer) ? s.answer : [];
+            opts.forEach(opt => {
+              const card = document.createElement('div');
+              const isChecked = currentArr.includes(opt.optionId);
+              card.className = `option-card p-3 mb-2.5 d-flex align-items-center gap-3 ${isChecked ? 'selected' : ''}`;
 
-            card.innerHTML = `
-              <input type="checkbox" class="form-check-input flex-shrink-0" ${isChecked ? 'checked' : ''}>
-              <div class="flex-grow-1 text-dark">${opt.text}</div>
-            `;
+              card.innerHTML = `
+                <input type="checkbox" class="form-check-input flex-shrink-0" ${isChecked ? 'checked' : ''}>
+                <div class="flex-grow-1 text-dark">${opt.text}</div>
+              `;
 
-            card.addEventListener('click', () => {
-              let updated = Array.isArray(s.answer) ? [...s.answer] : [];
-              if (updated.includes(opt.optionId)) {
-                updated = updated.filter(id => id !== opt.optionId);
-              } else {
-                updated.push(opt.optionId);
-              }
-              s.answer = updated;
-              s.isAnswered = updated.length > 0;
-              renderCurrentQuestion();
-              triggerAutosave(q._id);
+              card.addEventListener('click', () => {
+                let updated = Array.isArray(s.answer) ? [...s.answer] : [];
+                if (updated.includes(opt.optionId)) {
+                  updated = updated.filter(id => id !== opt.optionId);
+                } else {
+                  updated.push(opt.optionId);
+                }
+                s.answer = updated;
+                s.isAnswered = updated.length > 0;
+                renderCurrentQuestion();
+                triggerAutosave(q._id);
+              });
+
+              container.appendChild(card);
             });
-
-            container.appendChild(card);
-          });
+          }
         } else if (q.questionType === 'fill_blank' || q.questionType === 'short_answer') {
           // Text Input
           const inputGroup = document.createElement('div');

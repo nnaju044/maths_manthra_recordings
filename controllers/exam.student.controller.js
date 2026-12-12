@@ -1091,7 +1091,7 @@ async function finalizeAttempt(attemptId, finalStatus = 'submitted') {
     // Persist evaluation per response record
     if (resp) {
       resp.evaluationStatus = evalResult.evaluationStatus;
-      resp.isCorrect = evalResult.isCorrect;
+      resp.isCorrect = Boolean(evalResult.isCorrect);
       resp.awardedMarks = evalResult.awardedMarks;
       await resp.save();
     } else {
