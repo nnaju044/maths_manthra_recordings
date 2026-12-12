@@ -408,3 +408,51 @@ exports.updateStatus = async (req, res, next) => {
   }
 };
 
+/**
+ * DELETE /admin/examinations/:id
+ * Permanently deletes an examination if it has no attempts/results;
+ * otherwise archives it to preserve historical ExamAttempt and ExamResult records.
+ */
+exports.destroy = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!/^[0-9a-fA-F]{24}$/.test(String(id || ''))) {
+      return res.status(400).json({ success: false, message: 'Invalid examination ID.' });
+    }
+
+    const exam = await Examination.findById(id);
+    if (!exam) {
+      return res.status(404).json({ success: false, message: 'Examination not found.' });
+    }
+
+    const ExamAttempt = require('../../models/ExamAttempt');
+    const ExamResult = require('../../models/ExamResult');
+
+    const [hasAttempt, hasResult] = await Promise.all([
+      ExamAttempt.exists({ examinationId: exam._id }),
+      ExamResult.exists({ examinationId: exam._id }),
+    ]);
+
+    if (hasAttempt || hasResult) {
+      exam.status = 'archived';
+      exam.updatedBy = req.user?._id || null;
+      await exam.save();
+      return res.status(200).json({
+        success: true,
+        archived: true,
+        message: 'Examination has existing student attempts/results and was safely archived.',
+      });
+    }
+
+    await Examination.deleteOne({ _id: exam._id });
+    return res.status(200).json({
+      success: true,
+      archived: false,
+      message: 'Examination deleted successfully.',
+    });
+  } catch (err) {
+    console.error('[Examination Delete] Error:', err.message);
+    return res.status(500).json({ success: false, message: 'Failed to delete examination.' });
+  }
+};
+

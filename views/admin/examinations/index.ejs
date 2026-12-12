@@ -133,6 +133,15 @@
                         </button>
                       <% } %>
                     </form>
+                    <button
+                      type="button"
+                      class="btn btn-outline-danger btn-sm py-0 px-2 js-delete-exam"
+                      title="Delete Examination"
+                      data-exam-id="<%= exam._id %>"
+                      data-exam-title="<%= exam.title %>"
+                    >
+                      <i class="bi bi-trash"></i>
+                    </button>
                   </div>
                 </td>
               </tr>
@@ -165,6 +174,55 @@
     <% } %>
   </div>
 </div>
+
+<div id="examToastContainer" class="position-fixed bottom-0 end-0 p-3" style="z-index: 1080;"></div>
+
+<script>
+  (function () {
+    function showNotice(message, isError) {
+      var container = document.getElementById('examToastContainer');
+      if (!container) return;
+      var alert = document.createElement('div');
+      alert.className = 'alert ' + (isError ? 'alert-danger' : 'alert-success') + ' shadow-sm mb-2';
+      alert.setAttribute('role', 'alert');
+      alert.textContent = message;
+      container.appendChild(alert);
+      setTimeout(function () { alert.remove(); }, 4000);
+    }
+
+    document.addEventListener('click', async function (e) {
+      var btn = e.target.closest('.js-delete-exam');
+      if (!btn) return;
+
+      var id = btn.getAttribute('data-exam-id');
+      var title = btn.getAttribute('data-exam-title') || '';
+      var confirmed = window.confirm('Are you sure you want to delete this examination?\n\n' + title);
+      if (!confirmed) return;
+
+      var originalHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>';
+
+      try {
+        var resp = await fetch('/admin/examinations/' + encodeURIComponent(id), {
+          method: 'DELETE',
+          headers: { 'Accept': 'application/json' },
+        });
+        var data = await resp.json().catch(function () { return {}; });
+        if (!resp.ok || !data.success) {
+          throw new Error(data.message || 'Failed to delete examination.');
+        }
+        var row = btn.closest('tr');
+        if (row) row.remove();
+        showNotice(data.message || 'Examination deleted successfully.', false);
+      } catch (err) {
+        btn.disabled = false;
+        btn.innerHTML = originalHtml;
+        showNotice(err.message || 'Failed to delete examination.', true);
+      }
+    });
+  })();
+</script>
 
 <script>
 document.addEventListener('DOMContentLoaded', function () {

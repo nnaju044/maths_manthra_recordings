@@ -135,5 +135,6 @@ router.post('/examinations', (req, res, next) => {
 router.get('/examinations/:id/edit', examCtrl.edit);
 router.post('/examinations/:id', upload.single('thumbnail'), examCtrl.update);
 router.post('/examinations/:id/status', examCtrl.updateStatus);
+router.delete('/examinations/:id', examCtrl.destroy);
 
 module.exports = router;
