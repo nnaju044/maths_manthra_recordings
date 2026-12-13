@@ -142,6 +142,18 @@ router.post('/examinations/:id/status', examCtrl.updateStatus);
 router.delete('/examinations/:id', examCtrl.destroy);
 
 // Practical Submissions & Evaluation
+router.get('/practical-examinations', practicalCtrl.listExams);
+router.get('/practical-examinations/create', practicalCtrl.createExamPage);
+router.post('/practical-examinations', practicalCtrl.storeExam);
+router.get('/practical-examinations/:id/edit', practicalCtrl.editExamPage);
+router.post('/practical-examinations/:id/update', practicalCtrl.updateExam);
+router.post('/practical-examinations/:id/publish', practicalCtrl.togglePublish);
+router.get('/practical-examinations/:id/tasks', practicalCtrl.tasksPage);
+router.post('/practical-examinations/:id/tasks', practicalCtrl.addTask);
+router.post('/practical-examinations/:id/tasks/reorder', practicalCtrl.reorderTasks);
+router.post('/practical-examinations/:id/tasks/:taskId/update', practicalCtrl.updateTask);
+router.post('/practical-examinations/:id/tasks/:taskId/delete', practicalCtrl.deleteTask);
+
 router.get('/practical-submissions', practicalCtrl.index);
 router.get('/practical-submissions/:attemptId', practicalCtrl.show);
 router.post('/practical-submissions/:attemptId/evaluate', practicalCtrl.evaluate);

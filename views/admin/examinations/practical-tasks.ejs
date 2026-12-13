@@ -1,0 +1,117 @@
+<div class="d-flex justify-content-between align-items-center mb-4">
+  <div>
+    <h4 class="fw-bold mb-1">Practical Task Builder — <%= exam.title %></h4>
+    <p class="text-muted small mb-0">
+      Course: <strong><%= exam.courseId ? exam.courseId.title : 'Unlinked' %></strong> |
+      Total Task Marks: <strong class="<%= totalTaskMarks === 30 ? 'text-success' : 'text-danger' %>"><%= totalTaskMarks %> / 30</strong> |
+      Status: <span class="badge <%= exam.status === 'published' ? 'bg-success' : 'bg-secondary' %>"><%= exam.status %></span>
+    </p>
+  </div>
+  <div class="d-flex gap-2">
+    <form method="POST" action="/admin/practical-examinations/<%= exam._id %>/publish" class="d-inline">
+      <input type="hidden" name="status" value="<%= exam.status === 'published' ? 'draft' : 'published' %>">
+      <button type="submit" class="btn btn-sm <%= exam.status === 'published' ? 'btn-warning' : 'btn-success' %>" <%= exam.status !== 'published' && totalTaskMarks !== 30 ? 'disabled title="Tasks must total 30 marks to publish"' : '' %>>
+        <%= exam.status === 'published' ? 'Unpublish Examination' : 'Publish Examination' %>
+      </button>
+    </form>
+    <a href="/admin/practical-examinations" class="btn btn-outline-secondary btn-sm">Back to List</a>
+  </div>
+</div>
+
+<!-- Add New Task -->
+<div class="card border-0 shadow-sm rounded-3 mb-4">
+  <div class="card-header bg-white fw-semibold">Add Practical Task</div>
+  <div class="card-body">
+    <form method="POST" action="/admin/practical-examinations/<%= exam._id %>/tasks" class="row g-3">
+      <div class="col-md-6">
+        <label class="form-label small fw-semibold">Task Title</label>
+        <input type="text" name="title" class="form-control form-control-sm" required placeholder="e.g., Task 1: Lesson Plan Design">
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold">Maximum Marks (1-30)</label>
+        <input type="number" name="maxMarks" class="form-control form-control-sm" min="1" max="30" required value="10">
+      </div>
+      <div class="col-md-3">
+        <label class="form-label small fw-semibold">Display Order</label>
+        <input type="number" name="displayOrder" class="form-control form-control-sm" min="1" value="<%= tasks.length + 1 %>">
+      </div>
+      <div class="col-md-6">
+        <label class="form-label small fw-semibold">Detailed Description</label>
+        <textarea name="description" class="form-control form-control-sm" rows="2"></textarea>
+      </div>
+      <div class="col-md-6">
+        <label class="form-label small fw-semibold">Task Instructions</label>
+        <textarea name="instructions" class="form-control form-control-sm" rows="2"></textarea>
+      </div>
+      <div class="col-md-4">
+        <label class="form-label small fw-semibold">Reference Material Label (Optional)</label>
+        <input type="text" name="attachmentLabel" class="form-control form-control-sm" placeholder="e.g., Dataset / Rubric PDF">
+      </div>
+      <div class="col-md-6">
+        <label class="form-label small fw-semibold">Reference Material URL (Optional)</label>
+        <input type="url" name="attachmentUrl" class="form-control form-control-sm" placeholder="https://...">
+      </div>
+      <div class="col-md-2 d-flex align-items-end">
+        <button type="submit" class="btn btn-primary btn-sm w-100">Add Task</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Existing Tasks -->
+<div class="card border-0 shadow-sm rounded-3">
+  <div class="card-header bg-white fw-semibold">Configured Tasks (<%= tasks.length %>)</div>
+  <div class="card-body">
+    <% if (!tasks || tasks.length === 0) { %>
+      <p class="text-muted mb-0">No tasks added yet. Add tasks totaling 30 marks.</p>
+    <% } else { %>
+      <% tasks.forEach((task, idx) => { %>
+        <div class="border rounded-3 p-3 mb-3">
+          <div class="d-flex justify-content-between align-items-start mb-2">
+            <div>
+              <span class="badge bg-dark me-2">#<%= task.displayOrder %></span>
+              <strong><%= task.title %></strong>
+              <span class="badge bg-primary ms-2"><%= task.maxMarks %> Marks</span>
+            </div>
+            <div class="d-flex gap-1">
+              <% if (idx > 0) { %>
+                <form method="POST" action="/admin/practical-examinations/<%= exam._id %>/tasks/reorder" class="d-inline">
+                  <input type="hidden" name="taskId" value="<%= task._id %>">
+                  <input type="hidden" name="direction" value="up">
+                  <button type="submit" class="btn btn-outline-secondary btn-sm">↑</button>
+                </form>
+              <% } %>
+              <% if (idx < tasks.length - 1) { %>
+                <form method="POST" action="/admin/practical-examinations/<%= exam._id %>/tasks/reorder" class="d-inline">
+                  <input type="hidden" name="taskId" value="<%= task._id %>">
+                  <input type="hidden" name="direction" value="down">
+                  <button type="submit" class="btn btn-outline-secondary btn-sm">↓</button>
+                </form>
+              <% } %>
+              <form method="POST" action="/admin/practical-examinations/<%= exam._id %>/tasks/<%= task._id %>/delete" class="d-inline">
+                <button type="submit" class="btn btn-outline-danger btn-sm">Delete</button>
+              </form>
+            </div>
+          </div>
+          <form method="POST" action="/admin/practical-examinations/<%= exam._id %>/tasks/<%= task._id %>/update" class="row g-2 small">
+            <div class="col-md-5">
+              <input type="text" name="title" class="form-control form-control-sm" value="<%= task.title %>" required>
+            </div>
+            <div class="col-md-2">
+              <input type="number" name="maxMarks" class="form-control form-control-sm" min="1" max="30" value="<%= task.maxMarks %>" required>
+            </div>
+            <div class="col-md-5">
+              <input type="text" name="description" class="form-control form-control-sm" value="<%= task.description %>" placeholder="Description">
+            </div>
+            <div class="col-md-10">
+              <input type="text" name="instructions" class="form-control form-control-sm" value="<%= task.instructions %>" placeholder="Instructions">
+            </div>
+            <div class="col-md-2">
+              <button type="submit" class="btn btn-outline-primary btn-sm w-100">Update</button>
+            </div>
+          </form>
+        </div>
+      <% }) %>
+    <% } %>
+  </div>
+</div>

@@ -672,10 +672,25 @@ exports.startAttempt = async (req, res) => {
       return res.redirect(`/exams/${exam.slug}`);
     }
 
-    // Determine questions to snapshot (not required for practical stage)
+    // Determine questions to snapshot (or practical tasks for practical stage)
     const isPractical = (exam.stage || 'theory') === 'practical';
     let questionsToSnapshot = [];
-    if (!isPractical) {
+    let practicalTasksSnapshot = [];
+    if (isPractical) {
+      const PracticalTask = require('../models/PracticalTask');
+      const liveTasks = await PracticalTask.find({ examinationId: exam._id })
+        .sort({ displayOrder: 1, createdAt: 1 })
+        .lean();
+      practicalTasksSnapshot = liveTasks.map((t, idx) => ({
+        originalTaskId: t._id,
+        title: t.title,
+        description: t.description || '',
+        instructions: t.instructions || '',
+        maxMarks: t.maxMarks,
+        attachments: (t.attachments || []).map((a) => ({ label: a.label, url: a.url })),
+        displayOrder: t.displayOrder || idx + 1,
+      }));
+    } else {
       if (exam.questionSelectionMode === 'manual') {
         questionsToSnapshot = await QuestionBank.find({
           _id: { $in: exam.selectedQuestions },
@@ -766,6 +781,7 @@ exports.startAttempt = async (req, res) => {
         expiresAt,
         examVersion: exam.version || 1,
         questionSnapshot: snapshotItems,
+        practicalTaskSnapshot: practicalTasksSnapshot,
       });
 
       // Mark exam as locked on first attempt
@@ -851,12 +867,22 @@ exports.showRunner = async (req, res) => {
     }
 
     if ((exam.stage || 'theory') === 'practical') {
+      let practicalTasks = Array.isArray(attempt.practicalTaskSnapshot) && attempt.practicalTaskSnapshot.length > 0
+        ? attempt.practicalTaskSnapshot.slice().sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0))
+        : null;
+      if (!practicalTasks) {
+        const PracticalTask = require('../models/PracticalTask');
+        practicalTasks = await PracticalTask.find({ examinationId: exam._id })
+          .sort({ displayOrder: 1, createdAt: 1 })
+          .lean();
+      }
       const remainingSeconds = Math.max(0, Math.floor((new Date(attempt.expiresAt).getTime() - now.getTime()) / 1000));
       return res.render('exams/practical-runner', {
         layout: false,
         title: `${exam.title} — Practical Examination | Maths Manthra`,
         exam,
         attempt,
+        practicalTasks,
         remainingSeconds,
         serverTime: now.toISOString(),
         expiresAt: attempt.expiresAt.toISOString(),

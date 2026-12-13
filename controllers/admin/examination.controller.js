@@ -394,6 +394,20 @@ exports.updateStatus = async (req, res, next) => {
 
     // Validation before publishing
     if (status === 'published') {
+      if ((exam.stage || 'theory') === 'practical' && exam.courseId) {
+        const alreadyPublished = await Examination.findOne({
+          _id: { $ne: exam._id },
+          courseId: exam.courseId,
+          stage: 'practical',
+          status: 'published',
+        })
+          .select('title')
+          .lean();
+        if (alreadyPublished) {
+          req.flash('error', `Cannot publish: "${alreadyPublished.title}" is already published for this course. Please unpublish it first.`);
+          return safeRedirect(req, res, '/admin/examinations', next);
+        }
+      }
       if ((exam.stage || 'theory') === 'theory' && (!exam.selectedQuestions || exam.selectedQuestions.length === 0)) {
         req.flash('error', 'Cannot publish an examination without any selected questions.');
         return safeRedirect(req, res, '/admin/examinations', next);

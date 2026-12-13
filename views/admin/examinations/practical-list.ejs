@@ -14,8 +14,10 @@
           <th>Student</th>
           <th>Course / Examination</th>
           <th>Started</th>
+          <th>Deadline</th>
           <th>Submitted</th>
-          <th>Status</th>
+          <th>Time Used</th>
+          <th>Submission</th>
           <th>Marks</th>
           <th class="text-end">Action</th>
         </tr>
@@ -23,6 +25,12 @@
       <tbody>
         <% if (rows && rows.length > 0) { %>
           <% rows.forEach(({ attempt, result }) => { %>
+            <%
+              const startMs = attempt.startedAt ? new Date(attempt.startedAt).getTime() : null;
+              const endMs = attempt.submittedAt ? new Date(attempt.submittedAt).getTime() : Date.now();
+              const usedMin = startMs ? Math.max(0, Math.round((endMs - startMs) / 60000)) : null;
+              const submissionLabel = attempt.status === 'auto_submitted' ? 'Automatic' : (attempt.status === 'submitted' ? 'Manual' : 'In Progress');
+            %>
             <tr>
               <td>
                 <div class="fw-semibold"><%= attempt.studentId ? attempt.studentId.fullName : 'Unknown' %></div>
@@ -33,8 +41,10 @@
                 <div class="text-muted"><%= attempt.examinationId && attempt.examinationId.courseId ? attempt.examinationId.courseId.title : '' %></div>
               </td>
               <td><%= attempt.startedAt ? new Date(attempt.startedAt).toLocaleString() : 'N/A' %></td>
+              <td><%= attempt.expiresAt ? new Date(attempt.expiresAt).toLocaleString() : 'N/A' %></td>
               <td><%= attempt.submittedAt ? new Date(attempt.submittedAt).toLocaleString() : '—' %></td>
-              <td><span class="badge bg-secondary"><%= attempt.status %></span></td>
+              <td><%= usedMin !== null ? usedMin + ' min' : '—' %></td>
+              <td><span class="badge <%= attempt.status === 'auto_submitted' ? 'bg-warning text-dark' : 'bg-secondary' %>"><%= submissionLabel %> (<%= attempt.status %>)</span></td>
               <td>
                 <% if (result && result.resultStatus === 'finalized') { %>
                   <span class="badge <%= result.isPassed ? 'bg-success' : 'bg-danger' %>">
@@ -51,7 +61,7 @@
           <% }) %>
         <% } else { %>
           <tr>
-            <td colspan="7" class="text-center py-4 text-muted">No practical submissions found.</td>
+            <td colspan="9" class="text-center py-4 text-muted">No practical submissions found.</td>
           </tr>
         <% } %>
       </tbody>

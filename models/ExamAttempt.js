@@ -115,6 +115,18 @@ const examAttemptSchema = new mongoose.Schema(
     },
     // Immutable snapshot of questions taken at exam start
     questionSnapshot: [questionSnapshotSchema],
+    // Immutable snapshot of practical tasks taken at practical exam start
+    practicalTaskSnapshot: [
+      {
+        originalTaskId: { type: mongoose.Schema.Types.ObjectId, ref: 'PracticalTask' },
+        title: { type: String, required: true },
+        description: { type: String, default: '' },
+        instructions: { type: String, default: '' },
+        maxMarks: { type: Number, required: true },
+        attachments: [{ label: String, url: String }],
+        displayOrder: { type: Number, default: 1 },
+      },
+    ],
     // Audit log for administrative reopenings / interventions
     auditLogs: [
       {

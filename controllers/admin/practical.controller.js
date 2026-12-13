@@ -3,11 +3,40 @@
  * Admin listing and manual evaluation for Practical Examination submissions.
  */
 const crypto = require('crypto');
+const mongoose = require('mongoose');
 const ExamAttempt = require('../../models/ExamAttempt');
 const ExamResult = require('../../models/ExamResult');
 const Examination = require('../../models/Examination');
+const Course = require('../../models/Course');
+const PracticalTask = require('../../models/PracticalTask');
 const assessmentProgressService = require('../../services/assessmentProgress.service');
 const emailService = require('../../services/email.service');
+
+function wantsJson(req) {
+  return Boolean(req.xhr || (req.headers.accept && req.headers.accept.includes('application/json')));
+}
+
+function parseAttachmentsInput(rawLabel, rawUrl, rawText) {
+  const list = [];
+  if (rawUrl && String(rawUrl).trim()) {
+    list.push({
+      label: String(rawLabel || 'Reference Material').trim(),
+      url: String(rawUrl).trim(),
+    });
+  }
+  if (rawText && String(rawText).trim()) {
+    const lines = String(rawText).split('\n').map((l) => l.trim()).filter(Boolean);
+    for (const line of lines) {
+      const sep = line.indexOf('|');
+      if (sep > 0) {
+        list.push({ label: line.slice(0, sep).trim(), url: line.slice(sep + 1).trim() });
+      } else {
+        list.push({ label: line, url: line });
+      }
+    }
+  }
+  return list;
+}
 
 /**
  * Server-side sweep to auto-finalize any expired in-progress practical attempts
@@ -288,5 +317,513 @@ exports.evaluate = async (req, res) => {
     }
     req.flash('error', 'Failed to save practical evaluation.');
     return res.redirect('/admin/practical-submissions');
+  }
+};
+
+/**
+ * GET /admin/practical-examinations
+ * List all Practical Examinations with task counts & total marks.
+ */
+exports.listExams = async (req, res, next) => {
+  try {
+    const exams = await Examination.find({ stage: 'practical' })
+      .populate('courseId', 'title slug')
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const examIds = exams.map((e) => e._id);
+    const [tasks, attemptCounts] = await Promise.all([
+      PracticalTask.find({ examinationId: { $in: examIds } }).lean(),
+      ExamAttempt.aggregate([
+        { $match: { examinationId: { $in: examIds } } },
+        { $group: { _id: '$examinationId', count: { $sum: 1 } } },
+      ]),
+    ]);
+
+    const taskStatsMap = new Map();
+    for (const t of tasks) {
+      const k = String(t.examinationId);
+      const prev = taskStatsMap.get(k) || { count: 0, totalMarks: 0 };
+      prev.count += 1;
+      prev.totalMarks += Number(t.maxMarks || 0);
+      taskStatsMap.set(k, prev);
+    }
+
+    const attemptCountMap = new Map(attemptCounts.map((c) => [String(c._id), c.count]));
+
+    const rows = exams.map((exam) => {
+      const stats = taskStatsMap.get(String(exam._id)) || { count: 0, totalMarks: 0 };
+      return {
+        ...exam,
+        taskCount: stats.count,
+        taskTotalMarks: stats.totalMarks,
+        submissionCount: attemptCountMap.get(String(exam._id)) || 0,
+      };
+    });
+
+    if (wantsJson(req)) {
+      return res.json({ success: true, exams: rows });
+    }
+
+    return res.render('admin/examinations/practical-exams', {
+      title: 'Practical Examinations — Admin',
+      layout: 'layouts/admin',
+      currentPage: 'practical-examinations',
+      exams: rows,
+    });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * GET /admin/practical-examinations/create
+ */
+exports.createExamPage = async (req, res, next) => {
+  try {
+    const courses = await Course.find({}).select('title slug').sort({ title: 1 }).lean();
+    return res.render('admin/examinations/practical-form', {
+      title: 'Create Practical Examination — Admin',
+      layout: 'layouts/admin',
+      currentPage: 'practical-examinations',
+      exam: null,
+      courses,
+      isEdit: false,
+    });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * POST /admin/practical-examinations
+ */
+exports.storeExam = async (req, res, next) => {
+  try {
+    const {
+      title = '',
+      courseId = '',
+      description = '',
+      practicalInstructions = '',
+      submissionEmail = '',
+      durationMinutes = 65,
+      passingMarks = 15,
+    } = req.body;
+
+    if (!String(title).trim()) {
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: 'Examination title is required.' });
+      req.flash('error', 'Examination title is required.');
+      return res.redirect('/admin/practical-examinations/create');
+    }
+
+    const parsedDuration = Math.max(1, parseInt(durationMinutes, 10) || 65);
+    const parsedPassing = Number(passingMarks);
+    if (!Number.isFinite(parsedPassing) || parsedPassing < 1 || parsedPassing > 30) {
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: 'Passing marks must be between 1 and 30.' });
+      req.flash('error', 'Passing marks must be between 1 and 30.');
+      return res.redirect('/admin/practical-examinations/create');
+    }
+
+    const exam = await Examination.create({
+      title: String(title).trim(),
+      category: 'Practical',
+      courseId: mongoose.Types.ObjectId.isValid(courseId) ? courseId : null,
+      description: String(description).trim(),
+      instructions: String(practicalInstructions).trim() || 'Complete the practical tasks and email your work before the timer expires.',
+      practicalInstructions: String(practicalInstructions).trim(),
+      submissionEmail: String(submissionEmail).trim(),
+      stage: 'practical',
+      durationMinutes: parsedDuration,
+      totalMarks: 30,
+      passingMarks: parsedPassing,
+      maxAttempts: 3,
+      status: 'draft',
+      createdBy: req.user?._id || null,
+    });
+
+    if (wantsJson(req)) {
+      return res.status(201).json({ success: true, exam });
+    }
+    req.flash('success', `Practical examination "${exam.title}" created. Add practical tasks totaling 30 marks before publishing.`);
+    return res.redirect(`/admin/practical-examinations/${exam._id}/tasks`);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * GET /admin/practical-examinations/:id/edit
+ */
+exports.editExamPage = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      req.flash('error', 'Invalid examination ID.');
+      return res.redirect('/admin/practical-examinations');
+    }
+
+    const [exam, courses] = await Promise.all([
+      Examination.findOne({ _id: id, stage: 'practical' }).lean(),
+      Course.find({}).select('title slug').sort({ title: 1 }).lean(),
+    ]);
+
+    if (!exam) {
+      req.flash('error', 'Practical examination not found.');
+      return res.redirect('/admin/practical-examinations');
+    }
+
+    return res.render('admin/examinations/practical-form', {
+      title: 'Edit Practical Examination — Admin',
+      layout: 'layouts/admin',
+      currentPage: 'practical-examinations',
+      exam,
+      courses,
+      isEdit: true,
+    });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * POST /admin/practical-examinations/:id/update
+ */
+exports.updateExam = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: 'Invalid examination ID.' });
+    }
+
+    const exam = await Examination.findOne({ _id: id, stage: 'practical' });
+    if (!exam) {
+      return res.status(404).json({ success: false, message: 'Practical examination not found.' });
+    }
+
+    const {
+      title,
+      courseId,
+      description = '',
+      practicalInstructions = '',
+      submissionEmail = '',
+      durationMinutes = 65,
+      passingMarks = 15,
+    } = req.body;
+
+    if (!String(title || '').trim()) {
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: 'Title is required.' });
+      req.flash('error', 'Title is required.');
+      return res.redirect(`/admin/practical-examinations/${id}/edit`);
+    }
+
+    const parsedPassing = Number(passingMarks);
+    if (!Number.isFinite(parsedPassing) || parsedPassing < 1 || parsedPassing > 30) {
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: 'Passing marks must be between 1 and 30.' });
+      req.flash('error', 'Passing marks must be between 1 and 30.');
+      return res.redirect(`/admin/practical-examinations/${id}/edit`);
+    }
+
+    exam.title = String(title).trim();
+    exam.courseId = mongoose.Types.ObjectId.isValid(courseId) ? courseId : null;
+    exam.description = String(description).trim();
+    exam.practicalInstructions = String(practicalInstructions).trim();
+    exam.instructions = String(practicalInstructions).trim() || exam.instructions;
+    exam.submissionEmail = String(submissionEmail).trim();
+    exam.durationMinutes = Math.max(1, parseInt(durationMinutes, 10) || 65);
+    exam.totalMarks = 30;
+    exam.passingMarks = parsedPassing;
+    exam.updatedBy = req.user?._id || null;
+    await exam.save();
+
+    if (wantsJson(req)) {
+      return res.json({ success: true, exam });
+    }
+    req.flash('success', 'Practical examination updated.');
+    return res.redirect('/admin/practical-examinations');
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * POST /admin/practical-examinations/:id/publish
+ * Publish or unpublish a Practical Examination. Enforces sum(tasks.maxMarks) === 30 before publishing.
+ */
+exports.togglePublish = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: 'Invalid examination ID.' });
+    }
+
+    const exam = await Examination.findOne({ _id: id, stage: 'practical' });
+    if (!exam) {
+      return res.status(404).json({ success: false, message: 'Practical examination not found.' });
+    }
+
+    const targetStatus = req.body.status === 'draft' || (exam.status === 'published' && req.body.status !== 'published')
+      ? 'draft'
+      : 'published';
+
+    if (targetStatus === 'published') {
+      if (exam.courseId) {
+        const alreadyPublished = await Examination.findOne({
+          _id: { $ne: exam._id },
+          courseId: exam.courseId,
+          stage: 'practical',
+          status: 'published',
+        })
+          .select('title')
+          .lean();
+        if (alreadyPublished) {
+          const msg = `Cannot publish: "${alreadyPublished.title}" is already published for this course. Please unpublish it first.`;
+          if (wantsJson(req)) {
+            return res.status(409).json({ success: false, message: msg, conflictingExamTitle: alreadyPublished.title });
+          }
+          req.flash('error', msg);
+          return res.redirect('/admin/practical-examinations');
+        }
+      }
+
+      const tasks = await PracticalTask.find({ examinationId: exam._id }).lean();
+      const totalTaskMarks = tasks.reduce((sum, t) => sum + Number(t.maxMarks || 0), 0);
+      if (tasks.length === 0 || totalTaskMarks !== 30) {
+        const msg = `Cannot publish: Practical tasks must total exactly 30 marks (currently ${totalTaskMarks} marks across ${tasks.length} task(s)).`;
+        if (wantsJson(req)) {
+          return res.status(400).json({ success: false, message: msg, totalTaskMarks });
+        }
+        req.flash('error', msg);
+        return res.redirect(`/admin/practical-examinations/${id}/tasks`);
+      }
+    }
+
+    exam.status = targetStatus;
+    exam.updatedBy = req.user?._id || null;
+    await exam.save();
+
+    if (wantsJson(req)) {
+      return res.json({ success: true, exam });
+    }
+    req.flash('success', `Practical examination ${targetStatus === 'published' ? 'published' : 'unpublished'}.`);
+    return res.redirect('/admin/practical-examinations');
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * GET /admin/practical-examinations/:id/tasks
+ */
+exports.tasksPage = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      req.flash('error', 'Invalid examination ID.');
+      return res.redirect('/admin/practical-examinations');
+    }
+
+    const [exam, tasks] = await Promise.all([
+      Examination.findOne({ _id: id, stage: 'practical' }).populate('courseId', 'title').lean(),
+      PracticalTask.find({ examinationId: id }).sort({ displayOrder: 1, createdAt: 1 }).lean(),
+    ]);
+
+    if (!exam) {
+      req.flash('error', 'Practical examination not found.');
+      return res.redirect('/admin/practical-examinations');
+    }
+
+    const totalTaskMarks = tasks.reduce((sum, t) => sum + Number(t.maxMarks || 0), 0);
+
+    if (wantsJson(req)) {
+      return res.json({ success: true, exam, tasks, totalTaskMarks });
+    }
+
+    return res.render('admin/examinations/practical-tasks', {
+      title: `Task Builder — ${exam.title}`,
+      layout: 'layouts/admin',
+      currentPage: 'practical-examinations',
+      exam,
+      tasks,
+      totalTaskMarks,
+    });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * POST /admin/practical-examinations/:id/tasks
+ */
+exports.addTask = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: 'Invalid examination ID.' });
+    }
+
+    const exam = await Examination.findOne({ _id: id, stage: 'practical' }).lean();
+    if (!exam) {
+      return res.status(404).json({ success: false, message: 'Practical examination not found.' });
+    }
+
+    const { title = '', description = '', instructions = '', maxMarks, attachmentLabel, attachmentUrl, attachmentsText, displayOrder } = req.body;
+    const parsedMarks = Number(maxMarks);
+
+    if (!String(title).trim()) {
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: 'Task title is required.' });
+      req.flash('error', 'Task title is required.');
+      return res.redirect(`/admin/practical-examinations/${id}/tasks`);
+    }
+
+    if (!Number.isFinite(parsedMarks) || parsedMarks < 1 || parsedMarks > 30) {
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: 'Task marks must be between 1 and 30.' });
+      req.flash('error', 'Task marks must be between 1 and 30.');
+      return res.redirect(`/admin/practical-examinations/${id}/tasks`);
+    }
+
+    const existingCount = await PracticalTask.countDocuments({ examinationId: id });
+    const order = parseInt(displayOrder, 10) || existingCount + 1;
+    const attachments = Array.isArray(req.body.attachments)
+      ? req.body.attachments
+      : parseAttachmentsInput(attachmentLabel, attachmentUrl, attachmentsText);
+
+    const task = await PracticalTask.create({
+      examinationId: id,
+      title: String(title).trim(),
+      description: String(description).trim(),
+      instructions: String(instructions).trim(),
+      maxMarks: parsedMarks,
+      attachments,
+      displayOrder: Math.max(1, order),
+    });
+
+    if (wantsJson(req)) {
+      return res.status(201).json({ success: true, task });
+    }
+    req.flash('success', `Task "${task.title}" added.`);
+    return res.redirect(`/admin/practical-examinations/${id}/tasks`);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * POST /admin/practical-examinations/:id/tasks/:taskId/update
+ */
+exports.updateTask = async (req, res, next) => {
+  try {
+    const { id, taskId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id) || !mongoose.Types.ObjectId.isValid(taskId)) {
+      return res.status(400).json({ success: false, message: 'Invalid ID.' });
+    }
+
+    const task = await PracticalTask.findOne({ _id: taskId, examinationId: id });
+    if (!task) {
+      return res.status(404).json({ success: false, message: 'Practical task not found.' });
+    }
+
+    const { title, description, instructions, maxMarks, attachmentLabel, attachmentUrl, attachmentsText, displayOrder } = req.body;
+    if (title !== undefined) {
+      if (!String(title).trim()) {
+        return res.status(400).json({ success: false, message: 'Task title cannot be empty.' });
+      }
+      task.title = String(title).trim();
+    }
+    if (description !== undefined) task.description = String(description).trim();
+    if (instructions !== undefined) task.instructions = String(instructions).trim();
+    if (maxMarks !== undefined) {
+      const parsedMarks = Number(maxMarks);
+      if (!Number.isFinite(parsedMarks) || parsedMarks < 1 || parsedMarks > 30) {
+        return res.status(400).json({ success: false, message: 'Task marks must be between 1 and 30.' });
+      }
+      task.maxMarks = parsedMarks;
+    }
+    if (displayOrder !== undefined && displayOrder !== '') {
+      task.displayOrder = Math.max(1, parseInt(displayOrder, 10) || 1);
+    }
+    if (Array.isArray(req.body.attachments)) {
+      task.attachments = req.body.attachments;
+    } else if (attachmentLabel !== undefined || attachmentUrl !== undefined || attachmentsText !== undefined) {
+      task.attachments = parseAttachmentsInput(attachmentLabel, attachmentUrl, attachmentsText);
+    }
+
+    await task.save();
+    if (wantsJson(req)) {
+      return res.json({ success: true, task });
+    }
+    req.flash('success', `Task "${task.title}" updated.`);
+    return res.redirect(`/admin/practical-examinations/${id}/tasks`);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * POST /admin/practical-examinations/:id/tasks/:taskId/delete
+ */
+exports.deleteTask = async (req, res, next) => {
+  try {
+    const { id, taskId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id) || !mongoose.Types.ObjectId.isValid(taskId)) {
+      return res.status(400).json({ success: false, message: 'Invalid ID.' });
+    }
+
+    await PracticalTask.deleteOne({ _id: taskId, examinationId: id });
+    if (wantsJson(req)) {
+      return res.json({ success: true });
+    }
+    req.flash('success', 'Task deleted.');
+    return res.redirect(`/admin/practical-examinations/${id}/tasks`);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * POST /admin/practical-examinations/:id/tasks/reorder
+ */
+exports.reorderTasks = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: 'Invalid examination ID.' });
+    }
+
+    const tasks = await PracticalTask.find({ examinationId: id }).sort({ displayOrder: 1, createdAt: 1 });
+    if (Array.isArray(req.body.orderedTaskIds)) {
+      const orderMap = new Map(req.body.orderedTaskIds.map((tid, idx) => [String(tid), idx + 1]));
+      await Promise.all(
+        tasks.map((t) => {
+          const newOrder = orderMap.get(String(t._id));
+          if (newOrder) {
+            t.displayOrder = newOrder;
+            return t.save();
+          }
+          return null;
+        })
+      );
+    } else if (req.body.taskId && ['up', 'down'].includes(req.body.direction)) {
+      const idx = tasks.findIndex((t) => String(t._id) === String(req.body.taskId));
+      const swapIdx = req.body.direction === 'up' ? idx - 1 : idx + 1;
+      if (idx >= 0 && swapIdx >= 0 && swapIdx < tasks.length) {
+        const tmp = tasks[idx];
+        tasks[idx] = tasks[swapIdx];
+        tasks[swapIdx] = tmp;
+        await Promise.all(
+          tasks.map((t, i) => {
+            t.displayOrder = i + 1;
+            return t.save();
+          })
+        );
+      }
+    }
+
+    const updated = await PracticalTask.find({ examinationId: id }).sort({ displayOrder: 1, createdAt: 1 }).lean();
+    if (wantsJson(req)) {
+      return res.json({ success: true, tasks: updated });
+    }
+    return res.redirect(`/admin/practical-examinations/${id}/tasks`);
+  } catch (err) {
+    return next(err);
   }
 };

@@ -1,0 +1,71 @@
+<div class="d-flex justify-content-between align-items-center mb-4">
+  <div>
+    <h4 class="fw-bold mb-1">Practical Examinations</h4>
+    <p class="text-muted small mb-0">Manage Stage 2 Practical Examinations (30 marks, 65-minute timer, email submission).</p>
+  </div>
+  <div class="d-flex gap-2">
+    <a href="/admin/practical-submissions" class="btn btn-outline-primary btn-sm">
+      <i class="bi bi-inbox me-1"></i> Practical Submissions
+    </a>
+    <a href="/admin/practical-examinations/create" class="btn btn-primary btn-sm">
+      <i class="bi bi-plus-lg me-1"></i> Create Practical Exam
+    </a>
+  </div>
+</div>
+
+<div class="card border-0 shadow-sm rounded-3">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0 small">
+      <thead class="table-light">
+        <tr>
+          <th>Title</th>
+          <th>Course</th>
+          <th>Tasks / Marks</th>
+          <th>Duration / Pass</th>
+          <th>Submission Email</th>
+          <th>Status</th>
+          <th>Submissions</th>
+          <th class="text-end">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% if (exams && exams.length > 0) { %>
+          <% exams.forEach((exam) => { %>
+            <tr>
+              <td class="fw-semibold"><%= exam.title %></td>
+              <td><%= exam.courseId ? exam.courseId.title : 'Unlinked' %></td>
+              <td>
+                <span class="badge <%= exam.taskTotalMarks === 30 ? 'bg-success' : 'bg-warning text-dark' %>">
+                  <%= exam.taskCount %> tasks (<%= exam.taskTotalMarks %> / 30)
+                </span>
+              </td>
+              <td><%= exam.durationMinutes || 65 %>m / Pass: <%= exam.passingMarks || 15 %>/30</td>
+              <td class="font-monospace"><%= exam.submissionEmail || '—' %></td>
+              <td>
+                <span class="badge <%= exam.status === 'published' ? 'bg-success' : 'bg-secondary' %>">
+                  <%= exam.status %>
+                </span>
+              </td>
+              <td><%= exam.submissionCount || 0 %></td>
+              <td class="text-end">
+                <a href="/admin/practical-examinations/<%= exam._id %>/tasks" class="btn btn-outline-primary btn-sm">Tasks</a>
+                <a href="/admin/practical-examinations/<%= exam._id %>/edit" class="btn btn-outline-secondary btn-sm">Edit</a>
+                <form method="POST" action="/admin/practical-examinations/<%= exam._id %>/publish" class="d-inline">
+                  <input type="hidden" name="status" value="<%= exam.status === 'published' ? 'draft' : 'published' %>">
+                  <button type="submit" class="btn btn-sm <%= exam.status === 'published' ? 'btn-outline-warning' : 'btn-outline-success' %>">
+                    <%= exam.status === 'published' ? 'Unpublish' : 'Publish' %>
+                  </button>
+                </form>
+                <a href="/admin/practical-submissions" class="btn btn-outline-dark btn-sm">Evaluate</a>
+              </td>
+            </tr>
+          <% }) %>
+        <% } else { %>
+          <tr>
+            <td colspan="8" class="text-center py-4 text-muted">No practical examinations created yet.</td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+</div>
