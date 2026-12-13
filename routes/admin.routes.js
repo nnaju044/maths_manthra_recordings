@@ -16,6 +16,7 @@ const examCtrl = require('../controllers/admin/examination.controller');
 const examDashCtrl = require('../controllers/admin/exam.dashboard.controller');
 const practicalCtrl = require('../controllers/admin/practical.controller');
 const liveCtrl = require('../controllers/admin/live.controller');
+const certificationCtrl = require('../controllers/admin/certification.controller');
 
 // All admin routes require auth (superadmin JWT)
 router.use(requireAuth);
@@ -150,5 +151,10 @@ router.post('/live-examinations/schedule', liveCtrl.schedule);
 router.post('/live-examinations/:sessionId/update', liveCtrl.updateSchedule);
 router.post('/live-examinations/:sessionId/attendance', liveCtrl.markAttendance);
 router.post('/live-examinations/:sessionId/evaluate', liveCtrl.evaluate);
+
+// Stage 4: Certification & Progress Card Approvals
+router.get('/certifications', certificationCtrl.index);
+router.post('/certifications/:progressId/certificate', certificationCtrl.toggleCertificate);
+router.post('/certifications/:progressId/progress-card', certificationCtrl.toggleProgressCard);
 
 module.exports = router;

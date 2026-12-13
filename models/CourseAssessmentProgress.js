@@ -100,9 +100,27 @@ const courseAssessmentProgressSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    certificateApprovedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    certificateApprovedAt: {
+      type: Date,
+      default: null,
+    },
     progressCardApproved: {
       type: Boolean,
       default: false,
+    },
+    progressCardApprovedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    progressCardApprovedAt: {
+      type: Date,
+      default: null,
     },
   },
   {

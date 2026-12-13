@@ -1486,3 +1486,138 @@ exports.showLiveStatus = async (req, res, next) => {
     return next(err);
   }
 };
+
+/**
+ * GET /exams/certifications/:courseId/certificate-pdf
+ */
+exports.downloadAssessmentCertificatePdf = async (req, res, next) => {
+  try {
+    const mongoose = require('mongoose');
+    const CourseAssessmentProgress = require('../models/CourseAssessmentProgress');
+    const { generateAssessmentCertificatePdf } = require('../services/assessmentPdf.service');
+
+    const { courseId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(courseId)) {
+      return res.status(400).json({ success: false, message: 'Invalid courseId.' });
+    }
+
+    const progress = await CourseAssessmentProgress.findOne({
+      studentId: req.examStudent._id,
+      courseId,
+    })
+      .populate('courseId', 'title')
+      .lean();
+
+    if (
+      !progress ||
+      progress.theoryStatus !== 'passed' ||
+      progress.practicalStatus !== 'passed' ||
+      progress.liveStatus !== 'passed'
+    ) {
+      return res.status(403).json({ success: false, message: 'Not eligible for certification.' });
+    }
+
+    if (!progress.certificateApproved) {
+      return res.status(403).json({ success: false, message: 'Certificate is pending admin approval.' });
+    }
+
+    const pdfBuffer = await generateAssessmentCertificatePdf({
+      studentName: req.examStudent.fullName,
+      courseTitle: progress.courseId?.title || 'Course',
+      certificateTitle: 'CERTIFICATE OF COMPLETION',
+      completionDate: progress.certificateApprovedAt || progress.liveEndedAt || new Date(),
+    });
+
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="certificate-${courseId}.pdf"`,
+      'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+    });
+    return res.send(pdfBuffer);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * GET /exams/certifications/:courseId/progress-card-pdf
+ */
+exports.downloadProgressCardPdf = async (req, res, next) => {
+  try {
+    const mongoose = require('mongoose');
+    const CourseAssessmentProgress = require('../models/CourseAssessmentProgress');
+    const LiveExaminationSession = require('../models/LiveExaminationSession');
+    const { generateProgressCardPdf } = require('../services/assessmentPdf.service');
+
+    const { courseId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(courseId)) {
+      return res.status(400).json({ success: false, message: 'Invalid courseId.' });
+    }
+
+    const progress = await CourseAssessmentProgress.findOne({
+      studentId: req.examStudent._id,
+      courseId,
+    })
+      .populate('courseId', 'title')
+      .lean();
+
+    if (
+      !progress ||
+      progress.theoryStatus !== 'passed' ||
+      progress.practicalStatus !== 'passed' ||
+      progress.liveStatus !== 'passed'
+    ) {
+      return res.status(403).json({ success: false, message: 'Not eligible for progress card.' });
+    }
+
+    if (!progress.progressCardApproved) {
+      return res.status(403).json({ success: false, message: 'Progress card is pending admin approval.' });
+    }
+
+    const [practicalResult, liveSession] = await Promise.all([
+      progress.practicalAttemptId
+        ? ExamResult.findOne({ attemptId: progress.practicalAttemptId }).lean()
+        : null,
+      LiveExaminationSession.findOne({
+        studentId: req.examStudent._id,
+        courseId,
+        resultStatus: 'passed',
+      })
+        .sort({ updatedAt: -1 })
+        .lean(),
+    ]);
+
+    const pdfBuffer = await generateProgressCardPdf({
+      studentName: req.examStudent.fullName,
+      studentIdCode: req.examStudent.studentId || '',
+      courseTitle: progress.courseId?.title || 'Course',
+      theory: {
+        marks: progress.theoryMarks,
+        maxMarks: 20,
+        percentage: progress.theoryPercentage,
+        status: progress.theoryStatus,
+      },
+      practical: {
+        marks: progress.practicalMarks,
+        maxMarks: 30,
+        status: progress.practicalStatus,
+        feedback: practicalResult?.feedback || '',
+      },
+      live: {
+        marks: progress.liveMarks,
+        maxMarks: 50,
+        status: progress.liveStatus,
+        feedback: liveSession?.feedback || '',
+      },
+    });
+
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="progress-card-${courseId}.pdf"`,
+      'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+    });
+    return res.send(pdfBuffer);
+  } catch (err) {
+    return next(err);
+  }
+};

@@ -45,6 +45,8 @@ router.post('/logout', examStudentCtrl.logout);
 // ── Protected Student Portal Routes ───────────────────────────────────────────
 router.get('/', requireExamStudent, examStudentCtrl.listExams);
 router.get('/live-status', requireExamStudent, examStudentCtrl.showLiveStatus);
+router.get('/certifications/:courseId/certificate-pdf', requireExamStudent, examStudentCtrl.downloadAssessmentCertificatePdf);
+router.get('/certifications/:courseId/progress-card-pdf', requireExamStudent, examStudentCtrl.downloadProgressCardPdf);
 router.get('/:slug', requireExamStudent, examStudentCtrl.showInstructions);
 router.post('/:id/start', requireExamStudent, examStudentCtrl.startAttempt);
 router.get('/:slug/runner', requireExamStudent, examStudentCtrl.showRunner);

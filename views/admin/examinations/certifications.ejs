@@ -1,0 +1,61 @@
+<%- include('../../partials/header') %>
+<div class="container py-4">
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <h1 class="h3 mb-0">Certification & Progress Card Approvals</h1>
+    <a href="/admin/examinations" class="btn btn-outline-secondary btn-sm">Back to Examinations</a>
+  </div>
+
+  <div class="card">
+    <div class="card-header fw-semibold">Eligible Students (Theory + Practical + Live Passed)</div>
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th>Student</th>
+            <th>Course</th>
+            <th>Theory (20)</th>
+            <th>Practical (30)</th>
+            <th>Live (50)</th>
+            <th>Certificate</th>
+            <th>Progress Card</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% if (!records || records.length === 0) { %>
+            <tr><td colspan="7" class="text-center text-muted py-4">No students have completed all three stages yet.</td></tr>
+          <% } else { %>
+            <% records.forEach((r) => { %>
+              <tr>
+                <td>
+                  <div class="fw-semibold"><%= r.studentId?.fullName || 'Student' %></div>
+                  <small class="text-muted"><%= r.studentId?.studentId || '' %></small>
+                </td>
+                <td><%= r.courseId?.title || 'Course' %></td>
+                <td><%= r.theoryMarks ?? '-' %> (<%= r.theoryPercentage ?? '-' %>%)</td>
+                <td><%= r.practicalMarks ?? '-' %></td>
+                <td><%= r.liveMarks ?? '-' %></td>
+                <td>
+                  <form method="POST" action="/admin/certifications/<%= r._id %>/certificate" class="d-inline">
+                    <input type="hidden" name="action" value="<%= r.certificateApproved ? 'reject' : 'approve' %>">
+                    <button type="submit" class="btn btn-sm <%= r.certificateApproved ? 'btn-success' : 'btn-outline-primary' %>">
+                      <%= r.certificateApproved ? 'Approved (Revoke)' : 'Approve Certificate' %>
+                    </button>
+                  </form>
+                </td>
+                <td>
+                  <form method="POST" action="/admin/certifications/<%= r._id %>/progress-card" class="d-inline">
+                    <input type="hidden" name="action" value="<%= r.progressCardApproved ? 'reject' : 'approve' %>">
+                    <button type="submit" class="btn btn-sm <%= r.progressCardApproved ? 'btn-success' : 'btn-outline-primary' %>">
+                      <%= r.progressCardApproved ? 'Approved (Revoke)' : 'Approve Progress Card' %>
+                    </button>
+                  </form>
+                </td>
+              </tr>
+            <% }) %>
+          <% } %>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<%- include('../../partials/footer') %>
