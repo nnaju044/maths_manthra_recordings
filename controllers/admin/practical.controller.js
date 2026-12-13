@@ -68,13 +68,26 @@ exports.autoFinalizeExpiredPracticalAttempts = autoFinalizeExpiredPracticalAttem
 exports.cronExpirePracticalAttempts = async (req, res) => {
   try {
     const secret = (process.env.CRON_SECRET || '').trim();
-    const authHeader = String(req.headers.authorization || '');
-    const expected = `Bearer ${secret}`;
+    const authHeader = String(req.headers.authorization || '').trim();
+    const match = authHeader.match(/^Bearer\s+(.+)$/i);
+    const provided = match ? match[1].trim() : '';
+
+    const secretBuf = Buffer.from(secret, 'utf8');
+    const providedBuf = Buffer.from(provided, 'utf8');
+
+    console.info('[Cron Expire Practical] Auth diagnostics:', {
+      hasCronSecret: Boolean(process.env.CRON_SECRET),
+      trimmedSecretLength: secret.length,
+      hasAuthHeader: Boolean(req.headers.authorization),
+      hasBearerPrefix: /^Bearer\s+/i.test(authHeader),
+      authHeaderLength: authHeader.length,
+      tokenLengthMatches: Boolean(secret) && providedBuf.length === secretBuf.length,
+    });
 
     if (
       !secret ||
-      authHeader.length !== expected.length ||
-      !crypto.timingSafeEqual(Buffer.from(authHeader), Buffer.from(expected))
+      providedBuf.length !== secretBuf.length ||
+      !crypto.timingSafeEqual(providedBuf, secretBuf)
     ) {
       return res.status(401).json({ success: false, message: 'Unauthorized' });
     }
