@@ -65,9 +65,12 @@
       <div class="card-body">
         <% responses.forEach((resp, idx) => { %>
           <div class="border-bottom pb-2 mb-2">
-            <div class="fw-semibold">Q<%= idx + 1 %>: <%= resp.questionId?.questionText || 'Question' %></div>
-            <div class="small"><strong>Student Answer:</strong> <%= JSON.stringify(resp.selectedOptionIds?.length ? resp.selectedOptionIds : resp.textAnswer) %></div>
-            <div class="small text-muted"><strong>Marks:</strong> <%= resp.marksAwarded ?? 0 %></div>
+            <div class="fw-semibold">Q<%= idx + 1 %>: <%= resp.originalQuestionId?.questionText || 'Question' %></div>
+            <div class="small"><strong>Student Answer:</strong> <%= Array.isArray(resp.studentAnswer) ? resp.studentAnswer.join(', ') : (resp.studentAnswer ?? '-') %></div>
+            <div class="small text-muted">
+              <strong>Result:</strong> <%= resp.isCorrect ? 'Correct' : 'Incorrect' %> |
+              <strong>Marks:</strong> <%= resp.marksAwarded ?? 0 %>
+            </div>
           </div>
         <% }) %>
       </div>

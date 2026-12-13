@@ -40,6 +40,8 @@ exports.index = async (req, res, next) => {
 
     return res.render('admin/examinations/live-list', {
       title: 'Live Examinations — Admin',
+      layout: 'layouts/admin',
+      currentPage: 'live-examinations',
       eligibleProgress,
       sessions,
     });

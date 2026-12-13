@@ -44,6 +44,8 @@ exports.index = async (req, res, next) => {
 
     return res.render('admin/examinations/certifications', {
       title: 'Certification & Progress Card Approvals — Admin',
+      layout: 'layouts/admin',
+      currentPage: 'certifications',
       records,
     });
   } catch (err) {

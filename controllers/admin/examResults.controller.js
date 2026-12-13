@@ -130,6 +130,7 @@ exports.index = async (req, res, next) => {
 
       return res.render('admin/examinations/results', {
         title: 'Exam Results & Passed Students — Admin',
+        layout: 'layouts/admin',
         currentPage: 'exam-results',
         summary,
         tab,
@@ -269,6 +270,7 @@ exports.index = async (req, res, next) => {
 
     return res.render('admin/examinations/results', {
       title: 'Exam Results & Passed Students — Admin',
+      layout: 'layouts/admin',
       currentPage: 'exam-results',
       summary,
       tab,
@@ -316,6 +318,7 @@ exports.show = async (req, res, next) => {
 
       return res.render('admin/examinations/result-detail', {
         title: 'Live Result Details — Admin',
+        layout: 'layouts/admin',
         currentPage: 'exam-results',
         type: 'live',
         session,
@@ -339,7 +342,7 @@ exports.show = async (req, res, next) => {
 
     const [responses, previousAttempts, progress] = await Promise.all([
       examResult.attemptId?._id
-        ? ExamResponse.find({ attemptId: examResult.attemptId._id }).populate('questionId').lean()
+        ? ExamResponse.find({ attemptId: examResult.attemptId._id }).populate('originalQuestionId').lean()
         : [],
       ExamAttempt.find({
         examinationId: examResult.examinationId?._id,
@@ -368,6 +371,7 @@ exports.show = async (req, res, next) => {
 
     return res.render('admin/examinations/result-detail', {
       title: 'Exam Result Details — Admin',
+      layout: 'layouts/admin',
       currentPage: 'exam-results',
       type: 'exam',
       session: null,
