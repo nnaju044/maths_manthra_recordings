@@ -8,6 +8,7 @@ const rateLimit = require('express-rate-limit');
 const courseCtrl = require('../controllers/course.controller');
 const certPublicCtrl = require('../controllers/certificate.controller');
 const scoresCtrl = require('../controllers/scores.controller');
+const practicalAdminCtrl = require('../controllers/admin/practical.controller');
 const verifyCtrl = require('../controllers/verify.controller');
 const examStudentCtrl = require('../controllers/exam.student.controller');
 const { requireCourseAccess } = require('../middleware/auth.middleware');
@@ -33,6 +34,9 @@ router.post('/certificate/verify', certPublicCtrl.verifyCertificate);
 // Student Scores & Performance Evaluation portal (public, no login required)
 router.get('/scores', scoresCtrl.showScoresPage);
 router.post('/scores/verify', scoresCtrl.verifyScoresEmail);
+
+// Vercel Cron: Scheduled Practical Expiry (secured by CRON_SECRET)
+router.get('/api/cron/expire-practical-attempts', practicalAdminCtrl.cronExpirePracticalAttempts);
 
 // ── OTP Rate Limiters ────────────────────────────────────────────────────────
 const sendOTPLimiter = rateLimit({

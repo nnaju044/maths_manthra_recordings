@@ -75,6 +75,15 @@ const examResultSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    feedback: {
+      type: String,
+      default: '',
+    },
+    evaluatedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
     publishedAt: {
       type: Date,
       default: null,

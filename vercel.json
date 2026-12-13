@@ -10,5 +10,11 @@
     "api/index.js": {
       "includeFiles": "{public/images/**,node_modules/pdfkit/**,views/**}"
     }
-  }
+  },
+  "crons": [
+    {
+      "path": "/api/cron/expire-practical-attempts",
+      "schedule": "*/5 * * * *"
+    }
+  ]
 }

@@ -1,0 +1,44 @@
+<div class="d-flex justify-content-between align-items-center mb-4">
+  <div>
+    <h4 class="fw-bold mb-1">Evaluate Practical Submission</h4>
+    <p class="text-muted small mb-0"><%= exam.title %> &bull; <%= exam.courseId ? exam.courseId.title : '' %></p>
+  </div>
+  <a href="/admin/practical-submissions" class="btn btn-outline-secondary btn-sm">Back to List</a>
+</div>
+
+<div class="row g-4">
+  <div class="col-lg-6">
+    <div class="card border-0 shadow-sm rounded-3 p-4">
+      <h6 class="fw-bold mb-3">Submission Details</h6>
+      <dl class="row small mb-0">
+        <dt class="col-sm-4 text-muted">Student</dt>
+        <dd class="col-sm-8"><%= student ? student.fullName : 'N/A' %> (<%= student ? student.email : '' %>)</dd>
+        <dt class="col-sm-4 text-muted">Started At</dt>
+        <dd class="col-sm-8"><%= new Date(attempt.startedAt).toLocaleString() %></dd>
+        <dt class="col-sm-4 text-muted">Submitted At</dt>
+        <dd class="col-sm-8"><%= attempt.submittedAt ? new Date(attempt.submittedAt).toLocaleString() : '—' %></dd>
+        <dt class="col-sm-4 text-muted">Attempt Status</dt>
+        <dd class="col-sm-8"><span class="badge bg-secondary"><%= attempt.status %></span></dd>
+        <dt class="col-sm-4 text-muted">Emailed Confirmed</dt>
+        <dd class="col-sm-8"><%= attempt.practicalSubmissionConfirmed ? 'Yes' : 'No (Auto-submitted / Pending)' %></dd>
+      </dl>
+    </div>
+  </div>
+
+  <div class="col-lg-6">
+    <div class="card border-0 shadow-sm rounded-3 p-4">
+      <h6 class="fw-bold mb-3">Award Marks (0 – 30)</h6>
+      <form method="POST" action="/admin/practical-submissions/<%= attempt._id %>/evaluate">
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Marks (Passing: <%= exam.passingMarks || 15 %> / 30)</label>
+          <input type="number" name="marks" class="form-control" min="0" max="30" step="0.5" required value="<%= result && result.resultStatus === 'finalized' ? result.obtainedMarks : '' %>">
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Written Feedback</label>
+          <textarea name="feedback" class="form-control" rows="4" placeholder="Feedback for the student..."><%= result ? (result.feedback || '') : '' %></textarea>
+        </div>
+        <button type="submit" class="btn btn-primary fw-semibold">Save &amp; Finalize Evaluation</button>
+      </form>
+    </div>
+  </div>
+</div>

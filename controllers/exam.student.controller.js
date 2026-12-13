@@ -672,40 +672,43 @@ exports.startAttempt = async (req, res) => {
       return res.redirect(`/exams/${exam.slug}`);
     }
 
-    // Determine questions to snapshot
+    // Determine questions to snapshot (not required for practical stage)
+    const isPractical = (exam.stage || 'theory') === 'practical';
     let questionsToSnapshot = [];
-    if (exam.questionSelectionMode === 'manual') {
-      questionsToSnapshot = await QuestionBank.find({
-        _id: { $in: exam.selectedQuestions },
-        status: { $ne: 'archived' },
-      });
-    } else {
-      // Random category rules
-      for (const rule of exam.randomSelectionRules) {
-        const query = { status: { $ne: 'archived' }, category: rule.category };
-        if (rule.topic) query.topic = rule.topic;
-        if (rule.difficulty && rule.difficulty !== 'any') query.difficulty = rule.difficulty;
+    if (!isPractical) {
+      if (exam.questionSelectionMode === 'manual') {
+        questionsToSnapshot = await QuestionBank.find({
+          _id: { $in: exam.selectedQuestions },
+          status: { $ne: 'archived' },
+        });
+      } else {
+        // Random category rules
+        for (const rule of exam.randomSelectionRules) {
+          const query = { status: { $ne: 'archived' }, category: rule.category };
+          if (rule.topic) query.topic = rule.topic;
+          if (rule.difficulty && rule.difficulty !== 'any') query.difficulty = rule.difficulty;
 
-        const picked = await QuestionBank.aggregate([
-          { $match: query },
-          { $sample: { size: rule.count || 1 } },
-        ]);
-        questionsToSnapshot.push(...picked);
+          const picked = await QuestionBank.aggregate([
+            { $match: query },
+            { $sample: { size: rule.count || 1 } },
+          ]);
+          questionsToSnapshot.push(...picked);
+        }
       }
-    }
 
-    if (!questionsToSnapshot || questionsToSnapshot.length === 0) {
-      const noQMsg = 'Examination question paper is not ready. Please contact administrator.';
-      if (req.xhr || req.headers.accept?.includes('application/json')) {
-        return res.status(400).json({ success: false, message: noQMsg });
+      if (!questionsToSnapshot || questionsToSnapshot.length === 0) {
+        const noQMsg = 'Examination question paper is not ready. Please contact administrator.';
+        if (req.xhr || req.headers.accept?.includes('application/json')) {
+          return res.status(400).json({ success: false, message: noQMsg });
+        }
+        req.flash('error', noQMsg);
+        return res.redirect(`/exams/${exam.slug}`);
       }
-      req.flash('error', noQMsg);
-      return res.redirect(`/exams/${exam.slug}`);
-    }
 
-    // Randomize question sequence if configured
-    if (exam.randomizeQuestions) {
-      questionsToSnapshot = questionsToSnapshot.sort(() => Math.random() - 0.5);
+      // Randomize question sequence if configured
+      if (exam.randomizeQuestions) {
+        questionsToSnapshot = questionsToSnapshot.sort(() => Math.random() - 0.5);
+      }
     }
 
     // Build question snapshot with private answer keys safely locked on server
@@ -738,7 +741,8 @@ exports.startAttempt = async (req, res) => {
     });
 
     const now = new Date();
-    const durationMs = (exam.durationMinutes || 60) * 60 * 1000;
+    const durationMinutes = isPractical ? 65 : (exam.durationMinutes || 60);
+    const durationMs = durationMinutes * 60 * 1000;
     let expiresAt = new Date(now.getTime() + durationMs);
 
     // If scheduled with an endAt that is earlier than now + duration, cap expiration at endAt
@@ -840,9 +844,24 @@ exports.showRunner = async (req, res) => {
     const now = new Date();
     if (now > new Date(attempt.expiresAt)) {
       // Auto-finalize expired attempt immediately
-      await finalizeAttempt(attempt._id, 'expired');
+      const expireStatus = (exam.stage || 'theory') === 'practical' ? 'auto_submitted' : 'expired';
+      await finalizeAttempt(attempt._id, expireStatus);
       req.flash('info', 'Time expired! Your examination was automatically submitted.');
       return res.redirect(`/exams/results/${attempt._id}`);
+    }
+
+    if ((exam.stage || 'theory') === 'practical') {
+      const remainingSeconds = Math.max(0, Math.floor((new Date(attempt.expiresAt).getTime() - now.getTime()) / 1000));
+      return res.render('exams/practical-runner', {
+        layout: false,
+        title: `${exam.title} — Practical Examination | Maths Manthra`,
+        exam,
+        attempt,
+        remainingSeconds,
+        serverTime: now.toISOString(),
+        expiresAt: attempt.expiresAt.toISOString(),
+        student: req.session.examStudent,
+      });
     }
 
     // Fetch previously saved responses for recovery
@@ -988,6 +1007,74 @@ exports.saveAnswer = async (req, res) => {
 };
 
 /**
+ * POST /exams/attempt/:attemptId/confirm-practical
+ * Records student's declaration that they have emailed their practical work,
+ * enforces server-side 65-minute deadline, and prevents duplicate submissions.
+ */
+exports.confirmPracticalSubmission = async (req, res) => {
+  try {
+    const { attemptId } = req.params;
+    const studentId = req.session.examStudent.studentId;
+
+    if (!/^[0-9a-fA-F]{24}$/.test(String(attemptId || ''))) {
+      return res.status(400).json({ success: false, message: 'Invalid attempt ID.' });
+    }
+
+    const attempt = await ExamAttempt.findOne({ _id: attemptId, studentId }).populate('examinationId');
+    if (!attempt || !attempt.examinationId || (attempt.examinationId.stage || 'theory') !== 'practical') {
+      return res.status(404).json({ success: false, message: 'Practical attempt not found.' });
+    }
+
+    if (attempt.status !== 'in_progress' || attempt.practicalSubmissionConfirmed) {
+      return res.status(400).json({
+        success: false,
+        message: 'Practical submission has already been recorded.',
+        redirectUrl: `/exams/results/${attempt._id}`,
+      });
+    }
+
+    const now = new Date();
+    if (now > new Date(attempt.expiresAt)) {
+      await finalizeAttempt(attempt._id, 'auto_submitted');
+      return res.status(403).json({
+        success: false,
+        expired: true,
+        message: 'Time has expired. Your practical attempt was automatically closed.',
+        redirectUrl: `/exams/results/${attempt._id}`,
+      });
+    }
+
+    const updated = await ExamAttempt.findOneAndUpdate(
+      { _id: attempt._id, studentId, status: 'in_progress', practicalSubmissionConfirmed: false },
+      { $set: { practicalSubmissionConfirmed: true, practicalConfirmedAt: now } },
+      { new: true }
+    );
+
+    if (!updated) {
+      return res.status(409).json({
+        success: false,
+        message: 'Submission already processed.',
+        redirectUrl: `/exams/results/${attempt._id}`,
+      });
+    }
+
+    await finalizeAttempt(attempt._id, 'submitted');
+
+    if (req.xhr || req.headers.accept?.includes('application/json')) {
+      return res.status(200).json({
+        success: true,
+        message: 'Practical submission confirmation recorded.',
+        redirectUrl: `/exams/results/${attempt._id}`,
+      });
+    }
+    return res.redirect(303, `/exams/results/${attempt._id}`);
+  } catch (err) {
+    console.error('confirmPracticalSubmission error:', err);
+    return res.status(500).json({ success: false, message: 'Failed to confirm practical submission.' });
+  }
+};
+
+/**
  * POST /exams/attempt/:attemptId/submit
  * Final manual submission of attempt
  */
@@ -1125,6 +1212,10 @@ async function finalizeAttempt(attemptId, finalStatus = 'submitted') {
 
   // Calculate percentage and pass status
   const exam = await Examination.findById(attempt.examinationId);
+  if (exam && (exam.stage || 'theory') === 'practical') {
+    totalAvailableMarks = 30;
+    pendingManualCount = 1;
+  }
   const passingMarks = exam ? (exam.passingMarks || 40) : 40;
   const percentage = totalAvailableMarks > 0
     ? Math.max(0, Math.round((obtainedMarks / totalAvailableMarks) * 1000) / 10)

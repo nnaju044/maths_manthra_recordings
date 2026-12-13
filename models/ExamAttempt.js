@@ -78,7 +78,7 @@ const examAttemptSchema = new mongoose.Schema(
     },
     status: {
       type: String,
-      enum: ['in_progress', 'submitted', 'expired', 'abandoned'],
+      enum: ['in_progress', 'submitted', 'expired', 'abandoned', 'auto_submitted'],
       default: 'in_progress',
       index: true,
     },
@@ -98,6 +98,14 @@ const examAttemptSchema = new mongoose.Schema(
       index: true,
     },
     submittedAt: {
+      type: Date,
+      default: null,
+    },
+    practicalSubmissionConfirmed: {
+      type: Boolean,
+      default: false,
+    },
+    practicalConfirmedAt: {
       type: Date,
       default: null,
     },

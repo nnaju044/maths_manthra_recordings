@@ -14,6 +14,7 @@ const certCtrl = require('../controllers/admin/certificate.controller');
 const questionCtrl = require('../controllers/admin/question.controller');
 const examCtrl = require('../controllers/admin/examination.controller');
 const examDashCtrl = require('../controllers/admin/exam.dashboard.controller');
+const practicalCtrl = require('../controllers/admin/practical.controller');
 
 // All admin routes require auth (superadmin JWT)
 router.use(requireAuth);
@@ -136,5 +137,10 @@ router.get('/examinations/:id/edit', examCtrl.edit);
 router.post('/examinations/:id', upload.single('thumbnail'), examCtrl.update);
 router.post('/examinations/:id/status', examCtrl.updateStatus);
 router.delete('/examinations/:id', examCtrl.destroy);
+
+// Practical Submissions & Evaluation
+router.get('/practical-submissions', practicalCtrl.index);
+router.get('/practical-submissions/:attemptId', practicalCtrl.show);
+router.post('/practical-submissions/:attemptId/evaluate', practicalCtrl.evaluate);
 
 module.exports = router;

@@ -51,6 +51,7 @@ router.get('/:slug/runner', requireExamStudent, examStudentCtrl.showRunner);
 // Runner APIs (Autosave & Submission)
 router.post('/attempt/:attemptId/save-answer', requireExamStudent, examSaveLimiter, examStudentCtrl.saveAnswer);
 router.post('/attempt/:attemptId/submit', requireExamStudent, examStudentCtrl.submitAttempt);
+router.post('/attempt/:attemptId/confirm-practical', requireExamStudent, examStudentCtrl.confirmPracticalSubmission);
 
 // Student Result Route
 router.get('/results/:attemptId', requireExamStudent, examStudentCtrl.showResult);

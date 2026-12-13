@@ -84,6 +84,15 @@ const examinationSchema = new mongoose.Schema(
       default: 'theory',
       index: true,
     },
+    submissionEmail: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    practicalInstructions: {
+      type: String,
+      default: '',
+    },
     // Version number incremented on authorized structural modifications
     version: {
       type: Number,

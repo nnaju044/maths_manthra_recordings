@@ -1,0 +1,60 @@
+<div class="d-flex justify-content-between align-items-center mb-4">
+  <div>
+    <h4 class="fw-bold mb-1">Practical Submissions</h4>
+    <p class="text-muted small mb-0">Review and evaluate 65-minute practical examination submissions (30 marks).</p>
+  </div>
+  <a href="/admin/examinations" class="btn btn-outline-secondary btn-sm">Back to Examinations</a>
+</div>
+
+<div class="card border-0 shadow-sm rounded-3">
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0 small">
+      <thead class="table-light">
+        <tr>
+          <th>Student</th>
+          <th>Course / Examination</th>
+          <th>Started</th>
+          <th>Submitted</th>
+          <th>Status</th>
+          <th>Marks</th>
+          <th class="text-end">Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        <% if (rows && rows.length > 0) { %>
+          <% rows.forEach(({ attempt, result }) => { %>
+            <tr>
+              <td>
+                <div class="fw-semibold"><%= attempt.studentId ? attempt.studentId.fullName : 'Unknown' %></div>
+                <div class="text-muted"><%= attempt.studentId ? attempt.studentId.email : '' %></div>
+              </td>
+              <td>
+                <div class="fw-semibold"><%= attempt.examinationId ? attempt.examinationId.title : 'N/A' %></div>
+                <div class="text-muted"><%= attempt.examinationId && attempt.examinationId.courseId ? attempt.examinationId.courseId.title : '' %></div>
+              </td>
+              <td><%= attempt.startedAt ? new Date(attempt.startedAt).toLocaleString() : 'N/A' %></td>
+              <td><%= attempt.submittedAt ? new Date(attempt.submittedAt).toLocaleString() : '—' %></td>
+              <td><span class="badge bg-secondary"><%= attempt.status %></span></td>
+              <td>
+                <% if (result && result.resultStatus === 'finalized') { %>
+                  <span class="badge <%= result.isPassed ? 'bg-success' : 'bg-danger' %>">
+                    <%= result.obtainedMarks %> / 30 (<%= result.isPassed ? 'PASSED' : 'FAILED' %>)
+                  </span>
+                <% } else { %>
+                  <span class="badge bg-warning text-dark">Pending Evaluation</span>
+                <% } %>
+              </td>
+              <td class="text-end">
+                <a href="/admin/practical-submissions/<%= attempt._id %>" class="btn btn-primary btn-sm">Review</a>
+              </td>
+            </tr>
+          <% }) %>
+        <% } else { %>
+          <tr>
+            <td colspan="7" class="text-center py-4 text-muted">No practical submissions found.</td>
+          </tr>
+        <% } %>
+      </tbody>
+    </table>
+  </div>
+</div>

@@ -420,8 +420,44 @@ function checkSmtpConfig() {
   return { ok: config.isConfigured, missing };
 }
 
+/**
+ * Send Practical Examination result notification to a student.
+ */
+async function sendPracticalResultEmail(to, { studentName, examTitle, marks, totalMarks = 30, isPassed, feedback = '' }) {
+  const from = resolveSender(process.env.SMTP_USER);
+  const appName = process.env.APP_NAME || 'Maths Manthra';
+  const statusLabel = isPassed ? 'PASSED' : 'NOT PASSED';
+  const nextStepText = isPassed
+    ? 'Congratulations! You qualify for the Live Examination, which will be scheduled by the academic team.'
+    : 'You did not achieve the required passing marks for this practical examination.';
+
+  const mailOptions = {
+    from,
+    to,
+    subject: `Practical Examination Result: ${statusLabel} — ${examTitle} | ${appName}`,
+    text: [
+      `Dear ${studentName || 'Student'},`,
+      '',
+      `Your practical examination "${examTitle}" has been evaluated.`,
+      `Score: ${marks} / ${totalMarks}`,
+      `Outcome: ${statusLabel}`,
+      feedback ? `Instructor Feedback: ${feedback}` : '',
+      '',
+      nextStepText,
+      '',
+      `— ${appName} Academy`,
+    ].filter(Boolean).join('\n'),
+  };
+
+  const transport = getTransporter();
+  const result = await transport.sendMail(mailOptions);
+  console.log(`[EMAIL] Practical result notification accepted for ${maskEmail(to)} — MessageId: ${result.messageId || 'n/a'}`);
+  return result;
+}
+
 module.exports = {
   sendOTPEmail,
+  sendPracticalResultEmail,
   verifyConnection,
   checkSmtpConfig,
   resolveSmtpConfig,

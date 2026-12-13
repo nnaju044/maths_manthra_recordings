@@ -387,7 +387,7 @@ exports.updateStatus = async (req, res, next) => {
 
     // Validation before publishing
     if (status === 'published') {
-      if (!exam.selectedQuestions || exam.selectedQuestions.length === 0) {
+      if ((exam.stage || 'theory') === 'theory' && (!exam.selectedQuestions || exam.selectedQuestions.length === 0)) {
         req.flash('error', 'Cannot publish an examination without any selected questions.');
         return safeRedirect(req, res, '/admin/examinations', next);
       }
