@@ -206,6 +206,7 @@
       try {
         var resp = await fetch('/admin/examinations/' + encodeURIComponent(id), {
           method: 'DELETE',
+          credentials: 'same-origin',
           headers: { 'Accept': 'application/json' },
         });
         var data = await resp.json().catch(function () { return {}; });

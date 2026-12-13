@@ -139,6 +139,8 @@ exports.create = async (req, res, next) => {
  */
 exports.store = async (req, res, next) => {
   try {
+    const submissionToken = String(req.body.submissionToken || '').trim();
+
     const {
       title,
       description = '',
@@ -217,12 +219,17 @@ exports.store = async (req, res, next) => {
       questionSelectionMode,
       selectedQuestions: questionsList,
       certificateEnabled: certificateEnabled === 'true' || certificateEnabled === true,
+      submissionToken: submissionToken || undefined,
       createdBy: req.user?._id || null,
     });
 
     req.flash('success', `Examination "${exam.title}" created successfully.`);
     return safeRedirect(req, res, '/admin/examinations', next);
   } catch (err) {
+    if (err && err.code === 11000 && err.keyPattern && err.keyPattern.submissionToken) {
+      req.flash('success', 'Examination already created.');
+      return safeRedirect(req, res, '/admin/examinations', next);
+    }
     next(err);
   }
 };

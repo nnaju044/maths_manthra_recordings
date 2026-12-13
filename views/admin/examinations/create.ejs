@@ -18,7 +18,8 @@
     <div class="col-lg-10">
       <div class="card border-0 shadow-sm">
         <div class="card-body p-4">
-          <form method="POST" action="/admin/examinations" enctype="multipart/form-data">
+          <form id="createExamForm" method="POST" action="/admin/examinations" enctype="multipart/form-data">
+            <input type="hidden" name="submissionToken" id="submissionToken" value="">
             
             <!-- 1. Basic Information -->
             <h5 class="fw-bold mb-3 border-bottom pb-2 text-primary"><i class="bi bi-info-circle me-2"></i>1. Basic Information</h5>
@@ -181,7 +182,7 @@
 
             <div class="d-flex justify-content-end gap-2">
               <a href="/admin/examinations" class="btn btn-light">Cancel</a>
-              <button type="submit" class="btn btn-primary px-4">Create Examination</button>
+              <button type="submit" id="createExamSubmitBtn" class="btn btn-primary px-4">Create Examination</button>
             </div>
           </form>
         </div>
@@ -203,6 +204,27 @@
   }
 
   modeSelect.addEventListener('change', updateScheduleVisibility);
-  document.addEventListener('DOMContentLoaded', updateScheduleVisibility);
+  document.addEventListener('DOMContentLoaded', function () {
+    updateScheduleVisibility();
+    const tokenInput = document.getElementById('submissionToken');
+    if (tokenInput && !tokenInput.value) {
+      tokenInput.value = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+    }
+    const form = document.getElementById('createExamForm');
+    const submitBtn = document.getElementById('createExamSubmitBtn');
+    if (form) {
+      form.addEventListener('submit', function (e) {
+        if (form.dataset.submitting === 'true') {
+          e.preventDefault();
+          return;
+        }
+        form.dataset.submitting = 'true';
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = 'Creating...';
+        }
+      });
+    }
+  });
 </script>
 

@@ -205,6 +205,11 @@ const examinationSchema = new mongoose.Schema(
       ref: 'User',
       default: null,
     },
+    submissionToken: {
+      type: String,
+      trim: true,
+      default: undefined,
+    },
   },
   {
     timestamps: true,
@@ -224,6 +229,7 @@ examinationSchema.pre('save', function (next) {
 
 // Text index for search
 examinationSchema.index({ title: 'text', description: 'text', category: 'text' });
+examinationSchema.index({ submissionToken: 1 }, { unique: true, sparse: true });
 
 module.exports = mongoose.model('Examination', examinationSchema);
 module.exports.generateExamSlug = generateExamSlug;
