@@ -16,6 +16,18 @@ function wantsJson(req) {
   return Boolean(req.xhr || (req.headers.accept && req.headers.accept.includes('application/json')));
 }
 
+function safeRedirect(req, res, targetUrl) {
+  if (res.headersSent) return;
+  if (req.session && typeof req.session.save === 'function') {
+    return req.session.save(() => {
+      if (!res.headersSent) {
+        return res.redirect(303, targetUrl);
+      }
+    });
+  }
+  return res.redirect(303, targetUrl);
+}
+
 function parseAttachmentsInput(rawLabel, rawUrl, rawText) {
   const list = [];
   if (rawUrl && String(rawUrl).trim()) {
@@ -172,7 +184,7 @@ exports.show = async (req, res, next) => {
     const { attemptId } = req.params;
     if (!/^[0-9a-fA-F]{24}$/.test(String(attemptId || ''))) {
       req.flash('error', 'Invalid attempt ID.');
-      return res.redirect('/admin/practical-submissions');
+      return safeRedirect(req, res, '/admin/practical-submissions');
     }
 
     const attempt = await ExamAttempt.findById(attemptId)
@@ -182,7 +194,7 @@ exports.show = async (req, res, next) => {
 
     if (!attempt || !attempt.examinationId || attempt.examinationId.stage !== 'practical') {
       req.flash('error', 'Practical submission not found.');
-      return res.redirect('/admin/practical-submissions');
+      return safeRedirect(req, res, '/admin/practical-submissions');
     }
 
     const result = await ExamResult.findOne({ attemptId: attempt._id }).lean();
@@ -230,7 +242,7 @@ exports.evaluate = async (req, res) => {
         return res.status(400).json({ success: false, message: 'Marks must be a number between 0 and 30.' });
       }
       req.flash('error', 'Marks must be a number between 0 and 30.');
-      return res.redirect(`/admin/practical-submissions/${attemptId}`);
+      return safeRedirect(req, res, `/admin/practical-submissions/${attemptId}`);
     }
 
     const exam = attempt.examinationId;
@@ -276,7 +288,7 @@ exports.evaluate = async (req, res) => {
         return res.status(409).json({ success: false, message: conflictMsg });
       }
       req.flash('error', conflictMsg);
-      return res.redirect(`/admin/practical-submissions/${attemptId}`);
+      return safeRedirect(req, res, `/admin/practical-submissions/${attemptId}`);
     }
 
     await assessmentProgressService.syncProgressFromResult(examResult);
@@ -309,14 +321,14 @@ exports.evaluate = async (req, res) => {
     }
 
     req.flash('success', `Practical evaluation saved (${rawMarks}/30 — ${isPassed ? 'PASSED' : 'FAILED'}).`);
-    return res.redirect(`/admin/practical-submissions/${attemptId}`);
+    return safeRedirect(req, res, `/admin/practical-submissions/${attemptId}`);
   } catch (err) {
     console.error('[Practical Evaluate] Error:', err.message);
     if (req.xhr || req.headers.accept?.includes('application/json')) {
       return res.status(500).json({ success: false, message: 'Failed to save practical evaluation.' });
     }
     req.flash('error', 'Failed to save practical evaluation.');
-    return res.redirect('/admin/practical-submissions');
+    return safeRedirect(req, res, '/admin/practical-submissions');
   }
 };
 
@@ -413,7 +425,7 @@ exports.storeExam = async (req, res, next) => {
     if (!String(title).trim()) {
       if (wantsJson(req)) return res.status(400).json({ success: false, message: 'Examination title is required.' });
       req.flash('error', 'Examination title is required.');
-      return res.redirect('/admin/practical-examinations/create');
+      return safeRedirect(req, res, '/admin/practical-examinations/create');
     }
 
     const parsedDuration = Math.max(1, parseInt(durationMinutes, 10) || 65);
@@ -421,7 +433,7 @@ exports.storeExam = async (req, res, next) => {
     if (!Number.isFinite(parsedPassing) || parsedPassing < 1 || parsedPassing > 30) {
       if (wantsJson(req)) return res.status(400).json({ success: false, message: 'Passing marks must be between 1 and 30.' });
       req.flash('error', 'Passing marks must be between 1 and 30.');
-      return res.redirect('/admin/practical-examinations/create');
+      return safeRedirect(req, res, '/admin/practical-examinations/create');
     }
 
     const exam = await Examination.create({
@@ -445,7 +457,7 @@ exports.storeExam = async (req, res, next) => {
       return res.status(201).json({ success: true, exam });
     }
     req.flash('success', `Practical examination "${exam.title}" created. Add practical tasks totaling 30 marks before publishing.`);
-    return res.redirect(`/admin/practical-examinations/${exam._id}/tasks`);
+    return safeRedirect(req, res, `/admin/practical-examinations/${exam._id}/tasks`);
   } catch (err) {
     return next(err);
   }
@@ -459,7 +471,7 @@ exports.editExamPage = async (req, res, next) => {
     const { id } = req.params;
     if (!mongoose.Types.ObjectId.isValid(id)) {
       req.flash('error', 'Invalid examination ID.');
-      return res.redirect('/admin/practical-examinations');
+      return safeRedirect(req, res, '/admin/practical-examinations');
     }
 
     const [exam, courses] = await Promise.all([
@@ -469,7 +481,7 @@ exports.editExamPage = async (req, res, next) => {
 
     if (!exam) {
       req.flash('error', 'Practical examination not found.');
-      return res.redirect('/admin/practical-examinations');
+      return safeRedirect(req, res, '/admin/practical-examinations');
     }
 
     return res.render('admin/examinations/practical-form', {
@@ -513,14 +525,14 @@ exports.updateExam = async (req, res, next) => {
     if (!String(title || '').trim()) {
       if (wantsJson(req)) return res.status(400).json({ success: false, message: 'Title is required.' });
       req.flash('error', 'Title is required.');
-      return res.redirect(`/admin/practical-examinations/${id}/edit`);
+      return safeRedirect(req, res, `/admin/practical-examinations/${id}/edit`);
     }
 
     const parsedPassing = Number(passingMarks);
     if (!Number.isFinite(parsedPassing) || parsedPassing < 1 || parsedPassing > 30) {
       if (wantsJson(req)) return res.status(400).json({ success: false, message: 'Passing marks must be between 1 and 30.' });
       req.flash('error', 'Passing marks must be between 1 and 30.');
-      return res.redirect(`/admin/practical-examinations/${id}/edit`);
+      return safeRedirect(req, res, `/admin/practical-examinations/${id}/edit`);
     }
 
     exam.title = String(title).trim();
@@ -539,7 +551,7 @@ exports.updateExam = async (req, res, next) => {
       return res.json({ success: true, exam });
     }
     req.flash('success', 'Practical examination updated.');
-    return res.redirect('/admin/practical-examinations');
+    return safeRedirect(req, res, '/admin/practical-examinations');
   } catch (err) {
     return next(err);
   }
@@ -581,7 +593,7 @@ exports.togglePublish = async (req, res, next) => {
             return res.status(409).json({ success: false, message: msg, conflictingExamTitle: alreadyPublished.title });
           }
           req.flash('error', msg);
-          return res.redirect('/admin/practical-examinations');
+          return safeRedirect(req, res, '/admin/practical-examinations');
         }
       }
 
@@ -593,7 +605,7 @@ exports.togglePublish = async (req, res, next) => {
           return res.status(400).json({ success: false, message: msg, totalTaskMarks });
         }
         req.flash('error', msg);
-        return res.redirect(`/admin/practical-examinations/${id}/tasks`);
+        return safeRedirect(req, res, `/admin/practical-examinations/${id}/tasks`);
       }
     }
 
@@ -605,7 +617,7 @@ exports.togglePublish = async (req, res, next) => {
       return res.json({ success: true, exam });
     }
     req.flash('success', `Practical examination ${targetStatus === 'published' ? 'published' : 'unpublished'}.`);
-    return res.redirect('/admin/practical-examinations');
+    return safeRedirect(req, res, '/admin/practical-examinations');
   } catch (err) {
     return next(err);
   }
@@ -619,7 +631,7 @@ exports.tasksPage = async (req, res, next) => {
     const { id } = req.params;
     if (!mongoose.Types.ObjectId.isValid(id)) {
       req.flash('error', 'Invalid examination ID.');
-      return res.redirect('/admin/practical-examinations');
+      return safeRedirect(req, res, '/admin/practical-examinations');
     }
 
     const [exam, tasks] = await Promise.all([
@@ -629,7 +641,7 @@ exports.tasksPage = async (req, res, next) => {
 
     if (!exam) {
       req.flash('error', 'Practical examination not found.');
-      return res.redirect('/admin/practical-examinations');
+      return safeRedirect(req, res, '/admin/practical-examinations');
     }
 
     const totalTaskMarks = tasks.reduce((sum, t) => sum + Number(t.maxMarks || 0), 0);
@@ -672,13 +684,13 @@ exports.addTask = async (req, res, next) => {
     if (!String(title).trim()) {
       if (wantsJson(req)) return res.status(400).json({ success: false, message: 'Task title is required.' });
       req.flash('error', 'Task title is required.');
-      return res.redirect(`/admin/practical-examinations/${id}/tasks`);
+      return safeRedirect(req, res, `/admin/practical-examinations/${id}/tasks`);
     }
 
     if (!Number.isFinite(parsedMarks) || parsedMarks < 1 || parsedMarks > 30) {
       if (wantsJson(req)) return res.status(400).json({ success: false, message: 'Task marks must be between 1 and 30.' });
       req.flash('error', 'Task marks must be between 1 and 30.');
-      return res.redirect(`/admin/practical-examinations/${id}/tasks`);
+      return safeRedirect(req, res, `/admin/practical-examinations/${id}/tasks`);
     }
 
     const existingCount = await PracticalTask.countDocuments({ examinationId: id });
@@ -701,7 +713,7 @@ exports.addTask = async (req, res, next) => {
       return res.status(201).json({ success: true, task });
     }
     req.flash('success', `Task "${task.title}" added.`);
-    return res.redirect(`/admin/practical-examinations/${id}/tasks`);
+    return safeRedirect(req, res, `/admin/practical-examinations/${id}/tasks`);
   } catch (err) {
     return next(err);
   }
@@ -752,7 +764,7 @@ exports.updateTask = async (req, res, next) => {
       return res.json({ success: true, task });
     }
     req.flash('success', `Task "${task.title}" updated.`);
-    return res.redirect(`/admin/practical-examinations/${id}/tasks`);
+    return safeRedirect(req, res, `/admin/practical-examinations/${id}/tasks`);
   } catch (err) {
     return next(err);
   }
@@ -773,7 +785,7 @@ exports.deleteTask = async (req, res, next) => {
       return res.json({ success: true });
     }
     req.flash('success', 'Task deleted.');
-    return res.redirect(`/admin/practical-examinations/${id}/tasks`);
+    return safeRedirect(req, res, `/admin/practical-examinations/${id}/tasks`);
   } catch (err) {
     return next(err);
   }
@@ -822,7 +834,7 @@ exports.reorderTasks = async (req, res, next) => {
     if (wantsJson(req)) {
       return res.json({ success: true, tasks: updated });
     }
-    return res.redirect(`/admin/practical-examinations/${id}/tasks`);
+    return safeRedirect(req, res, `/admin/practical-examinations/${id}/tasks`);
   } catch (err) {
     return next(err);
   }

@@ -220,6 +220,32 @@ function makeRequest(port, { method = 'GET', path: reqPath, cookies = '', header
     assert.ok((await adminPage.textContent('body')).includes('Create Practical Examination'));
     if (ARTIFACT_DIR) await adminPage.screenshot({ path: path.join(ARTIFACT_DIR, 'practical_admin_create.png'), fullPage: true });
 
+    // Verify unauthenticated request redirects once to /auth/login (no loop)
+    const unauthResp = await makeRequest(port, { path: `/admin/practical-examinations/${pracExam._id}/tasks` });
+    assert.ok([302, 303].includes(unauthResp.statusCode), 'Unauthenticated request must redirect to /auth/login');
+
+    // Verify browser HTML Create Exam flow -> 303 -> Task Builder -> Add Task -> Reload (no ERR_TOO_MANY_REDIRECTS)
+    await adminPage.fill('input[name="title"]', `Browser Prac ${ts}`);
+    await adminPage.fill('input[name="submissionEmail"]', 'practical@mathsmanthra.in');
+    const [postResp] = await Promise.all([
+      adminPage.waitForResponse((r) => r.url().endsWith('/admin/practical-examinations') && r.request().method() === 'POST'),
+      adminPage.click('button[type="submit"]'),
+    ]);
+    assert.strictEqual(postResp.status(), 303, 'Create Exam POST must respond with HTTP 303 See Other');
+    await adminPage.waitForURL(/\/admin\/practical-examinations\/[0-9a-f]{24}\/tasks/);
+    const browserCreatedUrl = adminPage.url();
+    const browserCreatedId = browserCreatedUrl.match(/\/practical-examinations\/([0-9a-f]{24})\/tasks/)[1];
+    await adminPage.fill('input[name="title"]', 'Browser Added Task');
+    await adminPage.fill('input[name="maxMarks"]', '30');
+    await Promise.all([
+      adminPage.waitForNavigation(),
+      adminPage.click('button:has-text("Add Task")'),
+    ]);
+    await adminPage.reload();
+    assert.ok((await adminPage.textContent('body')).includes('Browser Added Task'), 'Task builder reload must work without redirect loop');
+    await PracticalTask.deleteMany({ examinationId: browserCreatedId });
+    await Examination.deleteOne({ _id: browserCreatedId });
+
     await adminPage.goto(`${baseUrl}/admin/practical-examinations/${pracExam._id}/tasks`);
     assert.ok((await adminPage.textContent('body')).includes('Task Gamma Edited'));
     if (ARTIFACT_DIR) await adminPage.screenshot({ path: path.join(ARTIFACT_DIR, 'practical_task_builder.png'), fullPage: true });
