@@ -1,0 +1,76 @@
+<div class="container-fluid py-3">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <h1 class="h4 mb-0">Result Details</h1>
+    <a href="/admin/exam-results" class="btn btn-outline-secondary btn-sm">Back to Exam Results</a>
+  </div>
+
+  <% const student = type === 'live' ? session.studentId : examResult.studentId; %>
+  <% const course = type === 'live' ? session.courseId : examResult.examinationId?.courseId; %>
+
+  <div class="row g-3 mb-4">
+    <div class="col-md-6">
+      <div class="card border-0 shadow-sm h-100"><div class="card-body">
+        <h6 class="text-muted text-uppercase small">Student Information</h6>
+        <p class="mb-1"><strong>Name:</strong> <%= student?.fullName || '-' %></p>
+        <p class="mb-1"><strong>Email:</strong> <%= student?.email || '-' %></p>
+        <p class="mb-0"><strong>Course:</strong> <%= course?.title || '-' %></p>
+      </div></div>
+    </div>
+    <div class="col-md-6">
+      <div class="card border-0 shadow-sm h-100"><div class="card-body">
+        <h6 class="text-muted text-uppercase small">Result Summary</h6>
+        <% if (type === 'live') { %>
+          <p class="mb-1"><strong>Stage:</strong> LIVE</p>
+          <p class="mb-1"><strong>Marks:</strong> <%= session.marks ?? '-' %> / 50</p>
+          <p class="mb-1"><strong>Status:</strong> <%= session.resultStatus %></p>
+          <% if (session.feedback) { %><p class="mb-0"><strong>Feedback:</strong> <%= session.feedback %></p><% } %>
+        <% } else { %>
+          <p class="mb-1"><strong>Examination:</strong> <%= examResult.examinationId?.title || '-' %> (<%= examResult.examinationId?.stage || 'theory' %>)</p>
+          <p class="mb-1"><strong>Marks:</strong> <%= examResult.obtainedMarks %> / <%= examResult.totalAvailableMarks %> (<%= examResult.percentage %>%)</p>
+          <p class="mb-1"><strong>Status:</strong> <%= examResult.resultStatus === 'pending_evaluation' ? 'PENDING' : (examResult.isPassed ? 'PASSED' : 'FAILED') %></p>
+          <% if (examResult.feedback) { %><p class="mb-0"><strong>Feedback:</strong> <%= examResult.feedback %></p><% } %>
+        <% } %>
+      </div></div>
+    </div>
+  </div>
+
+  <!-- Three-Stage Certification Overview -->
+  <div class="card border-0 shadow-sm mb-4">
+    <div class="card-header bg-white fw-semibold d-flex justify-content-between align-items-center">
+      <span>Three-Stage Certification Overview</span>
+      <a href="/admin/certifications" class="btn btn-sm btn-outline-primary">Manage Approvals</a>
+    </div>
+    <div class="card-body">
+      <% if (!progress) { %>
+        <p class="text-muted mb-0">No stage progression record found for this course.</p>
+      <% } else { %>
+        <table class="table table-sm mb-3">
+          <thead><tr><th>Stage</th><th>Marks</th><th>Status</th></tr></thead>
+          <tbody>
+            <tr><td>Theory</td><td><%= progress.theoryMarks ?? '-' %> / 20</td><td><%= progress.theoryStatus %></td></tr>
+            <tr><td>Practical</td><td><%= progress.practicalMarks ?? '-' %> / 30</td><td><%= progress.practicalStatus %></td></tr>
+            <tr><td>Live</td><td><%= progress.liveMarks ?? '-' %> / 50</td><td><%= progress.liveStatus %></td></tr>
+          </tbody>
+        </table>
+        <p class="mb-1"><strong>Certification Eligible:</strong> <%= (progress.theoryStatus === 'passed' && progress.practicalStatus === 'passed' && progress.liveStatus === 'passed') ? 'Yes' : 'No' %></p>
+        <p class="mb-1"><strong>Certificate Approval:</strong> <%= progress.certificateApproved ? 'Approved' : 'Pending' %></p>
+        <p class="mb-0"><strong>Progress Card Approval:</strong> <%= progress.progressCardApproved ? 'Approved' : 'Pending' %></p>
+      <% } %>
+    </div>
+  </div>
+
+  <% if (type === 'exam' && responses && responses.length > 0) { %>
+    <div class="card border-0 shadow-sm mb-4">
+      <div class="card-header bg-white fw-semibold">Submitted Answers</div>
+      <div class="card-body">
+        <% responses.forEach((resp, idx) => { %>
+          <div class="border-bottom pb-2 mb-2">
+            <div class="fw-semibold">Q<%= idx + 1 %>: <%= resp.questionId?.questionText || 'Question' %></div>
+            <div class="small"><strong>Student Answer:</strong> <%= JSON.stringify(resp.selectedOptionIds?.length ? resp.selectedOptionIds : resp.textAnswer) %></div>
+            <div class="small text-muted"><strong>Marks:</strong> <%= resp.marksAwarded ?? 0 %></div>
+          </div>
+        <% }) %>
+      </div>
+    </div>
+  <% } %>
+</div>

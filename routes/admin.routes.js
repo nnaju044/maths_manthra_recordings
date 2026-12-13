@@ -17,6 +17,7 @@ const examDashCtrl = require('../controllers/admin/exam.dashboard.controller');
 const practicalCtrl = require('../controllers/admin/practical.controller');
 const liveCtrl = require('../controllers/admin/live.controller');
 const certificationCtrl = require('../controllers/admin/certification.controller');
+const examResultsCtrl = require('../controllers/admin/examResults.controller');
 
 // All admin routes require auth (superadmin JWT)
 router.use(requireAuth);
@@ -156,5 +157,9 @@ router.post('/live-examinations/:sessionId/evaluate', liveCtrl.evaluate);
 router.get('/certifications', certificationCtrl.index);
 router.post('/certifications/:progressId/certificate', certificationCtrl.toggleCertificate);
 router.post('/certifications/:progressId/progress-card', certificationCtrl.toggleProgressCard);
+
+// Exam Results & Passed Students Management
+router.get('/exam-results', examResultsCtrl.index);
+router.get('/exam-results/:type/:id', examResultsCtrl.show);
 
 module.exports = router;
