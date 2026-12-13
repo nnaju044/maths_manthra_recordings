@@ -1,0 +1,106 @@
+<%- include('../../partials/header') %>
+<div class="container py-4">
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <h1 class="h3 mb-0">Live Examinations (Stage 3)</h1>
+    <a href="/admin/examinations" class="btn btn-outline-secondary btn-sm">Back to Examinations</a>
+  </div>
+
+  <div class="card mb-4">
+    <div class="card-header fw-semibold">Schedule Live Examination (Eligible Students)</div>
+    <div class="card-body">
+      <% if (!eligibleProgress || eligibleProgress.length === 0) { %>
+        <p class="text-muted mb-0">No students have passed the Practical Examination yet.</p>
+      <% } else { %>
+        <form method="POST" action="/admin/live-examinations/schedule" class="row g-3 align-items-end">
+          <div class="col-md-4">
+            <label class="form-label">Eligible Student & Course</label>
+            <select name="studentCoursePair" id="studentCoursePair" class="form-select" required onchange="syncStudentCourse(this)">
+              <% eligibleProgress.forEach((p, idx) => { %>
+                <option value="<%= p.studentId?._id %>|<%= p.courseId?._id %>" <%= idx === 0 ? 'selected' : '' %>>
+                  <%= p.studentId?.fullName %> — <%= p.courseId?.title %> (Practical: <%= p.practicalMarks ?? '-' %>/30)
+                </option>
+              <% }) %>
+            </select>
+            <input type="hidden" name="studentId" id="schedStudentId" value="<%= eligibleProgress[0].studentId?._id %>">
+            <input type="hidden" name="courseId" id="schedCourseId" value="<%= eligibleProgress[0].courseId?._id %>">
+          </div>
+          <div class="col-md-3">
+            <label class="form-label">Scheduled Date & Time</label>
+            <input type="datetime-local" name="scheduledAt" class="form-control" required>
+          </div>
+          <div class="col-md-2">
+            <label class="form-label">Passing Marks (1-50)</label>
+            <input type="number" name="passingMarks" class="form-control" min="1" max="50" value="25" required>
+          </div>
+          <div class="col-md-3">
+            <button type="submit" class="btn btn-primary w-100">Schedule Live Test</button>
+          </div>
+        </form>
+        <script>
+          function syncStudentCourse(sel) {
+            const parts = (sel.value || '').split('|');
+            document.getElementById('schedStudentId').value = parts[0] || '';
+            document.getElementById('schedCourseId').value = parts[1] || '';
+          }
+        </script>
+      <% } %>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header fw-semibold">Scheduled & Evaluated Live Sessions</div>
+    <div class="table-responsive">
+      <table class="table table-hover align-middle mb-0">
+        <thead class="table-light">
+          <tr>
+            <th>Student</th>
+            <th>Course</th>
+            <th>Scheduled Date</th>
+            <th>Attendance</th>
+            <th>Result</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% if (!sessions || sessions.length === 0) { %>
+            <tr><td colspan="6" class="text-center text-muted py-4">No live examination sessions scheduled yet.</td></tr>
+          <% } else { %>
+            <% sessions.forEach((s) => { %>
+              <tr>
+                <td>
+                  <div class="fw-semibold"><%= s.studentId?.fullName || 'Student' %></div>
+                  <small class="text-muted"><%= s.studentId?.studentId || '' %></small>
+                </td>
+                <td><%= s.courseId?.title || 'Course' %></td>
+                <td><%= s.scheduledAt ? new Date(s.scheduledAt).toLocaleString() : '-' %></td>
+                <td><span class="badge bg-secondary"><%= s.attendanceStatus %></span></td>
+                <td>
+                  <span class="badge <%= s.resultStatus === 'passed' ? 'bg-success' : (s.resultStatus === 'failed' ? 'bg-danger' : 'bg-info') %>">
+                    <%= s.resultStatus %><%= s.marks !== null && s.marks !== undefined ? ` (${s.marks}/50)` : '' %>
+                  </span>
+                </td>
+                <td>
+                  <% if (s.resultStatus === 'scheduled') { %>
+                    <form method="POST" action="/admin/live-examinations/<%= s._id %>/attendance" class="d-inline">
+                      <input type="hidden" name="attendanceStatus" value="present">
+                      <button type="submit" class="btn btn-sm btn-outline-success">Present</button>
+                    </form>
+                    <form method="POST" action="/admin/live-examinations/<%= s._id %>/attendance" class="d-inline">
+                      <input type="hidden" name="attendanceStatus" value="absent">
+                      <button type="submit" class="btn btn-sm btn-outline-warning">Absent</button>
+                    </form>
+                    <form method="POST" action="/admin/live-examinations/<%= s._id %>/update" class="d-inline">
+                      <input type="hidden" name="action" value="cancel">
+                      <button type="submit" class="btn btn-sm btn-outline-danger">Cancel</button>
+                    </form>
+                  <% } %>
+                </td>
+              </tr>
+            <% }) %>
+          <% } %>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<%- include('../../partials/footer') %>

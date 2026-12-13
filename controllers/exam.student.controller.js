@@ -1450,3 +1450,39 @@ exports.downloadResultPdf = async (req, res) => {
     return res.redirect('/exams');
   }
 };
+
+/**
+ * GET /exams/live-status
+ * Displays the authenticated student's own Stage 3 Live Examination schedule and status.
+ */
+exports.showLiveStatus = async (req, res, next) => {
+  try {
+    const LiveExaminationSession = require('../models/LiveExaminationSession');
+    const CourseAssessmentProgress = require('../models/CourseAssessmentProgress');
+
+    const studentId = req.examStudent._id;
+    const [progressList, sessions] = await Promise.all([
+      CourseAssessmentProgress.find({ studentId })
+        .populate('courseId', 'title slug')
+        .sort({ updatedAt: -1 })
+        .lean(),
+      LiveExaminationSession.find({ studentId })
+        .populate('courseId', 'title slug')
+        .sort({ scheduledAt: -1 })
+        .lean(),
+    ]);
+
+    if (req.xhr || (req.headers.accept && req.headers.accept.includes('application/json'))) {
+      return res.json({ success: true, progressList, sessions });
+    }
+
+    return res.render('exams/live-status', {
+      title: 'My Live Examination Status',
+      student: req.examStudent,
+      progressList,
+      sessions,
+    });
+  } catch (err) {
+    return next(err);
+  }
+};

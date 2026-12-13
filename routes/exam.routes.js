@@ -44,6 +44,7 @@ router.post('/logout', examStudentCtrl.logout);
 
 // ── Protected Student Portal Routes ───────────────────────────────────────────
 router.get('/', requireExamStudent, examStudentCtrl.listExams);
+router.get('/live-status', requireExamStudent, examStudentCtrl.showLiveStatus);
 router.get('/:slug', requireExamStudent, examStudentCtrl.showInstructions);
 router.post('/:id/start', requireExamStudent, examStudentCtrl.startAttempt);
 router.get('/:slug/runner', requireExamStudent, examStudentCtrl.showRunner);

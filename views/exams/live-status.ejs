@@ -1,0 +1,35 @@
+<%- include('../partials/header') %>
+<div class="container py-4">
+  <h1 class="h3 mb-3">My Live Examination Status</h1>
+  <p class="text-muted">Student: <strong><%= student.fullName %></strong></p>
+
+  <% if (!sessions || sessions.length === 0) { %>
+    <div class="alert alert-info">No Live Examination sessions have been scheduled for your account yet.</div>
+  <% } else { %>
+    <div class="row g-3">
+      <% sessions.forEach((s) => { %>
+        <div class="col-md-6">
+          <div class="card h-100">
+            <div class="card-body">
+              <h5 class="card-title"><%= s.courseId?.title || 'Course' %></h5>
+              <p class="mb-1"><strong>Scheduled Date:</strong> <%= s.scheduledAt ? new Date(s.scheduledAt).toLocaleString() : '-' %></p>
+              <p class="mb-1"><strong>Attendance:</strong> <span class="badge bg-secondary"><%= s.attendanceStatus %></span></p>
+              <p class="mb-1"><strong>Status:</strong>
+                <span class="badge <%= s.resultStatus === 'passed' ? 'bg-success' : (s.resultStatus === 'failed' ? 'bg-danger' : 'bg-info') %>">
+                  <%= s.resultStatus %>
+                </span>
+              </p>
+              <% if (s.marks !== null && s.marks !== undefined) { %>
+                <p class="mb-1"><strong>Marks:</strong> <%= s.marks %> / 50 (Passing: <%= s.passingMarks %>)</p>
+              <% } %>
+              <% if (s.feedback) { %>
+                <p class="mb-0"><strong>Feedback:</strong> <%= s.feedback %></p>
+              <% } %>
+            </div>
+          </div>
+        </div>
+      <% }) %>
+    </div>
+  <% } %>
+</div>
+<%- include('../partials/footer') %>

@@ -15,6 +15,7 @@ const questionCtrl = require('../controllers/admin/question.controller');
 const examCtrl = require('../controllers/admin/examination.controller');
 const examDashCtrl = require('../controllers/admin/exam.dashboard.controller');
 const practicalCtrl = require('../controllers/admin/practical.controller');
+const liveCtrl = require('../controllers/admin/live.controller');
 
 // All admin routes require auth (superadmin JWT)
 router.use(requireAuth);
@@ -142,5 +143,12 @@ router.delete('/examinations/:id', examCtrl.destroy);
 router.get('/practical-submissions', practicalCtrl.index);
 router.get('/practical-submissions/:attemptId', practicalCtrl.show);
 router.post('/practical-submissions/:attemptId/evaluate', practicalCtrl.evaluate);
+
+// Stage 3: Live Examinations
+router.get('/live-examinations', liveCtrl.index);
+router.post('/live-examinations/schedule', liveCtrl.schedule);
+router.post('/live-examinations/:sessionId/update', liveCtrl.updateSchedule);
+router.post('/live-examinations/:sessionId/attendance', liveCtrl.markAttendance);
+router.post('/live-examinations/:sessionId/evaluate', liveCtrl.evaluate);
 
 module.exports = router;

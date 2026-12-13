@@ -455,9 +455,81 @@ async function sendPracticalResultEmail(to, { studentName, examTitle, marks, tot
   return result;
 }
 
+/**
+ * Send Live Examination schedule notification email.
+ */
+async function sendLiveScheduleEmail(to, { studentName, courseTitle, scheduledAt, passingMarks }) {
+  const sender = resolveSender();
+  if (!sender) {
+    throw new Error('SMTP sender not configured');
+  }
+  const appName = process.env.APP_NAME || 'Maths Manthra';
+  const whenText = scheduledAt ? new Date(scheduledAt).toUTCString() : 'Scheduled';
+
+  const mailOptions = {
+    from: `"${appName}" <${sender}>`,
+    to,
+    subject: `Live Examination Scheduled — ${courseTitle} (${appName})`,
+    text: [
+      `Dear ${studentName || 'Student'},`,
+      '',
+      `Your Stage 3 Live Examination for "${courseTitle}" has been scheduled.`,
+      `Date & Time: ${whenText}`,
+      `Total Marks: 50 (Passing Marks: ${passingMarks})`,
+      '',
+      `— ${appName} Academy`,
+    ].join('\n'),
+  };
+
+  const transport = getTransporter();
+  const result = await transport.sendMail(mailOptions);
+  console.log(`[EMAIL] Live schedule notification accepted for ${maskEmail(to)} — MessageId: ${result.messageId || 'n/a'}`);
+  return result;
+}
+
+/**
+ * Send Live Examination evaluation result notification email.
+ */
+async function sendLiveResultEmail(to, { studentName, courseTitle, marks, totalMarks = 50, passingMarks, isPassed, feedback }) {
+  const sender = resolveSender();
+  if (!sender) {
+    throw new Error('SMTP sender not configured');
+  }
+  const appName = process.env.APP_NAME || 'Maths Manthra';
+  const statusLabel = isPassed ? 'PASSED' : 'FAILED';
+  const nextStepText = isPassed
+    ? 'Congratulations! You have passed all three assessment stages and are now eligible for certification.'
+    : 'You did not meet the passing threshold for the Live Examination.';
+
+  const mailOptions = {
+    from: `"${appName}" <${sender}>`,
+    to,
+    subject: `Live Examination Result: ${statusLabel} — ${courseTitle} (${appName})`,
+    text: [
+      `Dear ${studentName || 'Student'},`,
+      '',
+      `Your Stage 3 Live Examination for "${courseTitle}" has been evaluated.`,
+      `Score: ${marks} / ${totalMarks} (Passing Marks: ${passingMarks})`,
+      `Outcome: ${statusLabel}`,
+      feedback ? `Instructor Feedback: ${feedback}` : '',
+      '',
+      nextStepText,
+      '',
+      `— ${appName} Academy`,
+    ].filter(Boolean).join('\n'),
+  };
+
+  const transport = getTransporter();
+  const result = await transport.sendMail(mailOptions);
+  console.log(`[EMAIL] Live result notification accepted for ${maskEmail(to)} — MessageId: ${result.messageId || 'n/a'}`);
+  return result;
+}
+
 module.exports = {
   sendOTPEmail,
   sendPracticalResultEmail,
+  sendLiveScheduleEmail,
+  sendLiveResultEmail,
   verifyConnection,
   checkSmtpConfig,
   resolveSmtpConfig,
