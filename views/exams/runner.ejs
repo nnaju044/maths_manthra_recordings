@@ -353,8 +353,8 @@
       const serverExpiresAt = new Date("<%= expiresAt %>").getTime();
 
       // Sanitized questions array & saved responses from server
-      const questions = <% - JSON.stringify(questions) %>;
-      const savedResponses = <% - JSON.stringify(savedResponses) %>;
+      const questions = <%- JSON.stringify(questions) %>;
+      const savedResponses = <%- JSON.stringify(savedResponses) %>;
 
       let currentIndex = 0;
       let remainingSeconds = initialRemainingSeconds;
