@@ -19,6 +19,7 @@ const ExamResponse = require('../models/ExamResponse');
 const ExamResult = require('../models/ExamResult');
 const EmailOTP = require('../models/EmailOTP');
 const emailService = require('../services/email.service');
+const assessmentProgressService = require('../services/assessmentProgress.service');
 const { evaluateResponse } = require('../utils/scoring');
 
 /**
@@ -103,6 +104,16 @@ async function calculateExamEligibility(exam, studentId) {
         statusTag: 'restricted',
       };
     }
+  }
+
+  // 3b. Three-stage prerequisite check (Theory -> Practical -> Live)
+  const stageCheck = await assessmentProgressService.checkStageEligibility(studentId, exam);
+  if (!stageCheck.eligible) {
+    return {
+      eligible: false,
+      reason: stageCheck.reason,
+      statusTag: 'locked',
+    };
   }
 
   // 4. Attempt history check
@@ -1144,6 +1155,12 @@ async function finalizeAttempt(attemptId, finalStatus = 'submitted') {
     },
     { upsert: true, new: true, setDefaultsOnInsert: true }
   );
+
+  try {
+    await assessmentProgressService.syncProgressFromResult(examResult);
+  } catch (syncErr) {
+    console.error('[Assessment Progress] Sync error:', syncErr.message);
+  }
 
   return examResult;
 }

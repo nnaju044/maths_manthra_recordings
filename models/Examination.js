@@ -78,6 +78,12 @@ const examinationSchema = new mongoose.Schema(
       default: 'draft',
       index: true,
     },
+    stage: {
+      type: String,
+      enum: ['theory', 'practical', 'live'],
+      default: 'theory',
+      index: true,
+    },
     // Version number incremented on authorized structural modifications
     version: {
       type: Number,
