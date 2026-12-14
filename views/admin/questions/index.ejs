@@ -24,8 +24,9 @@
         <div class="col-md-2">
           <select name="category" class="form-select form-select-sm">
             <option value="">All Categories</option>
+            <option value="__uncategorized__" <%= filter.category === '__uncategorized__' ? 'selected' : '' %>>Uncategorized (Legacy)</option>
             <% categories.forEach(cat => { %>
-              <option value="<%= cat %>" <%= filter.category === cat ? 'selected' : '' %>><%= cat %></option>
+              <option value="<%= cat %>" <%= filter.category && filter.category.toLowerCase() === cat.toLowerCase() ? 'selected' : '' %>><%= cat %></option>
             <% }) %>
           </select>
         </div>
@@ -98,8 +99,11 @@
                   </span>
                 </td>
                 <td>
-                  <div class="small fw-semibold"><%= q.category %></div>
-                  <div class="text-muted extra-small"><%= q.topic || 'General' %></div>
+                  <% const catLower = String(q.category || '').toLowerCase(); %>
+                  <span class="badge <%= catLower === 'practical' ? 'bg-warning text-dark' : (catLower === 'theory' ? 'bg-primary' : 'bg-light text-dark border') %>">
+                    <%= q.category %>
+                  </span>
+                  <div class="text-muted extra-small mt-1"><%= q.topic || 'General' %></div>
                 </td>
                 <td>
                   <span class="badge bg-primary-subtle text-primary border"><%= q.marks %> pts</span>

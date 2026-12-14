@@ -163,19 +163,25 @@
             </div>
             <p class="text-muted small">Select questions from the reusable Question Bank to include in this examination:</p>
             
-            <div class="card border p-3 mb-4 bg-light" style="max-height: 360px; overflow-y: auto;">
+            <div class="card border p-3 mb-4 bg-light" style="max-height: 360px; overflow-y: auto;" id="questionsSelectionContainer">
               <% if (availableQuestions && availableQuestions.length > 0) { %>
-                <% availableQuestions.forEach(q => { %>
-                  <div class="form-check border-bottom py-2">
+                <% availableQuestions.forEach(q => { 
+                     const qCatLower = String(q.category || '').trim().toLowerCase();
+                     const isMatch = qCatLower === activeStage;
+                %>
+                  <div class="form-check border-bottom py-2 js-question-row <%= isMatch ? '' : 'd-none' %>" data-category="<%= qCatLower %>">
                     <input class="form-check-input js-question-checkbox" data-marks="<%= q.marks || 1 %>" type="checkbox" name="selectedQuestions" value="<%= q._id %>" id="q_<%= q._id %>">
                     <label class="form-check-label small" for="q_<%= q._id %>">
                       <span class="badge bg-secondary-subtle text-secondary me-1"><%= q.questionType.toUpperCase() %></span>
-                      <span class="badge bg-light text-dark border me-1"><%= q.category %></span>
+                      <span class="badge <%= qCatLower === 'practical' ? 'bg-warning text-dark' : (qCatLower === 'theory' ? 'bg-primary' : 'bg-light text-dark border') %> me-1"><%= q.category %></span>
                       <strong class="text-dark"><%= q.questionText %></strong>
                       <span class="text-muted ms-2">(<%= q.marks %> pts)</span>
                     </label>
                   </div>
                 <% }) %>
+                <div class="text-center py-3 text-muted small d-none" id="noMatchingStageQuestions">
+                  No active questions found for this stage category. <a href="/admin/questions/create" target="_blank">Add Theory / Practical questions</a> first.
+                </div>
               <% } else { %>
                 <div class="text-center py-4 text-muted small">
                   No active questions in Question Bank. <a href="/admin/questions/create" target="_blank">Add questions here</a> first.
@@ -237,6 +243,27 @@
     }
   }
 
+  function filterQuestionsByStage() {
+    const selectedStage = stageSelect ? stageSelect.value : 'theory';
+    let visibleCount = 0;
+    document.querySelectorAll('.js-question-row').forEach(row => {
+      const rowCat = row.getAttribute('data-category') || '';
+      const cb = row.querySelector('.js-question-checkbox');
+      if (rowCat === selectedStage) {
+        row.classList.remove('d-none');
+        visibleCount++;
+      } else {
+        row.classList.add('d-none');
+        if (cb) cb.checked = false;
+      }
+    });
+    const emptyMsg = document.getElementById('noMatchingStageQuestions');
+    if (emptyMsg) {
+      emptyMsg.classList.toggle('d-none', visibleCount > 0);
+    }
+    updateSelectedMarksTotal();
+  }
+
   if (stageSelect) {
     stageSelect.addEventListener('change', function () {
       if (this.value === 'practical') {
@@ -249,7 +276,7 @@
         if (totalMarksInput) totalMarksInput.value = 100;
         if (passingMarksInput) passingMarksInput.value = 40;
       }
-      updateSelectedMarksTotal();
+      filterQuestionsByStage();
     });
   }
 
@@ -262,7 +289,7 @@
 
   document.addEventListener('DOMContentLoaded', function () {
     updateScheduleVisibility();
-    updateSelectedMarksTotal();
+    filterQuestionsByStage();
     const tokenInput = document.getElementById('submissionToken');
     if (tokenInput && !tokenInput.value) {
       tokenInput.value = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);

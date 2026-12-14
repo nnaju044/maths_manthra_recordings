@@ -59,7 +59,14 @@ exports.index = async (req, res, next) => {
       filter.status = status;
     }
     if (category) {
-      filter.category = category.trim();
+      const catTrimmed = category.trim();
+      if (catTrimmed === '__uncategorized__') {
+        filter.category = { $nin: [/^theory$/i, /^practical$/i] };
+      } else if (/^(theory|practical)$/i.test(catTrimmed)) {
+        filter.category = new RegExp(`^${catTrimmed}$`, 'i');
+      } else {
+        filter.category = catTrimmed;
+      }
     }
     if (type) {
       filter.questionType = type.trim();
@@ -71,7 +78,7 @@ exports.index = async (req, res, next) => {
       filter.$text = { $search: search.trim() };
     }
 
-    const [questions, totalCount, categories] = await Promise.all([
+    const [questions, totalCount, rawCategories] = await Promise.all([
       QuestionBank.find(filter)
         .sort({ createdAt: -1 })
         .skip(skip)
@@ -80,6 +87,7 @@ exports.index = async (req, res, next) => {
       QuestionBank.countDocuments(filter),
       QuestionBank.distinct('category'),
     ]);
+    const categories = QuestionBank.mergeQuestionCategories(rawCategories);
 
     const totalPages = Math.ceil(totalCount / limit) || 1;
 
@@ -110,7 +118,8 @@ exports.index = async (req, res, next) => {
  */
 exports.create = async (req, res, next) => {
   try {
-    const categories = await QuestionBank.distinct('category');
+    const rawCategories = await QuestionBank.distinct('category');
+    const categories = QuestionBank.mergeQuestionCategories(rawCategories);
     res.render('admin/questions/create', {
       title: 'Add Question — Question Bank',
       layout: 'layouts/admin',
@@ -227,7 +236,7 @@ exports.store = async (req, res, next) => {
     await QuestionBank.create({
       questionText: questionText.trim(),
       questionType,
-      category: category.trim(),
+      category: QuestionBank.normalizeQuestionCategory(category),
       topic: (topic || '').trim(),
       difficulty,
       marks: Math.max(0.25, parseFloat(marks) || 1),
@@ -264,7 +273,8 @@ exports.edit = async (req, res, next) => {
       return safeRedirect(req, res, '/admin/questions', next);
     }
 
-    const categories = await QuestionBank.distinct('category');
+    const rawCategories = await QuestionBank.distinct('category');
+    const categories = QuestionBank.mergeQuestionCategories(rawCategories);
 
     res.render('admin/questions/edit', {
       title: 'Edit Question — Question Bank',
@@ -311,7 +321,7 @@ exports.update = async (req, res, next) => {
     } = req.body;
 
     question.questionText = (questionText || question.questionText).trim();
-    question.category = (category || question.category).trim();
+    question.category = QuestionBank.normalizeQuestionCategory(category || question.category);
     question.topic = (topic !== undefined ? topic : question.topic).trim();
     question.difficulty = difficulty || question.difficulty;
     question.marks = Math.max(0.25, parseFloat(marks) || question.marks);

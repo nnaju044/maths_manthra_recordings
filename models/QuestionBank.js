@@ -162,5 +162,30 @@ questionBankSchema.methods.toStudentJSON = function () {
   return obj;
 };
 
+const STAGE_CATEGORIES = ['Theory', 'Practical'];
+
+function normalizeQuestionCategory(raw) {
+  const trimmed = String(raw || '').trim();
+  if (/^theory$/i.test(trimmed)) return 'Theory';
+  if (/^practical$/i.test(trimmed)) return 'Practical';
+  return trimmed;
+}
+
+function mergeQuestionCategories(distinctCategories) {
+  const seen = new Set(STAGE_CATEGORIES.map((c) => c.toLowerCase()));
+  const merged = [...STAGE_CATEGORIES];
+  for (const cat of distinctCategories || []) {
+    const t = String(cat || '').trim();
+    if (t && !seen.has(t.toLowerCase())) {
+      seen.add(t.toLowerCase());
+      merged.push(t);
+    }
+  }
+  return merged;
+}
+
 module.exports = mongoose.model('QuestionBank', questionBankSchema);
+module.exports.STAGE_CATEGORIES = STAGE_CATEGORIES;
+module.exports.normalizeQuestionCategory = normalizeQuestionCategory;
+module.exports.mergeQuestionCategories = mergeQuestionCategories;
 

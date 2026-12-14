@@ -15,6 +15,34 @@ const Course = require('../../models/Course');
 const ExamAttempt = require('../../models/ExamAttempt');
 
 /**
+ * Validate that selected QuestionBank items match the examination stage ('theory' -> Theory, 'practical' -> Practical).
+ * Allows preserving pre-existing legacy IDs when editing historical exams.
+ */
+async function validateStageQuestionCategories(stage, questionIds, preservedLegacyIds = []) {
+  const normalizedStage = stage === 'practical' ? 'practical' : (stage === 'live' ? 'live' : 'theory');
+  if (!Array.isArray(questionIds) || questionIds.length === 0 || normalizedStage === 'live') {
+    return { valid: true, questions: [] };
+  }
+  const preservedSet = new Set((preservedLegacyIds || []).map((id) => String(id._id || id)));
+  const docs = await QuestionBank.find({ _id: { $in: questionIds }, status: { $ne: 'archived' } })
+    .select('_id category marks')
+    .lean();
+
+  const expectedRegex = normalizedStage === 'practical' ? /^practical$/i : /^theory$/i;
+  const expectedLabel = normalizedStage === 'practical' ? 'Practical' : 'Theory';
+  const mismatched = docs.filter((q) => !preservedSet.has(String(q._id)) && !expectedRegex.test(String(q.category || '').trim()));
+
+  if (mismatched.length > 0) {
+    return {
+      valid: false,
+      message: `${expectedLabel} examinations can only include ${expectedLabel} category questions.`,
+      questions: docs,
+    };
+  }
+  return { valid: true, questions: docs };
+}
+
+/**
  * Safe redirect helper for serverless / Vercel environments.
  * Awaits session persistence before responding with HTTP 303 See Other
  * to force the client to make a GET request and prevent redirect loops.
@@ -113,11 +141,12 @@ exports.index = async (req, res, next) => {
  */
 exports.create = async (req, res, next) => {
   try {
-    const [courses, categories, availableQuestions] = await Promise.all([
+    const [courses, rawCategories, availableQuestions] = await Promise.all([
       Course.find({ isActive: true }).select('title slug').sort({ title: 1 }),
       QuestionBank.distinct('category'),
       QuestionBank.find({ status: 'active' }).select('questionText questionType category topic marks difficulty'),
     ]);
+    const categories = QuestionBank.mergeQuestionCategories(rawCategories);
 
     const defaultStage = req.query.stage === 'practical' ? 'practical' : 'theory';
     res.render('admin/examinations/create', {
@@ -196,6 +225,17 @@ exports.store = async (req, res, next) => {
     const questionsList = Array.isArray(selectedQuestions)
       ? selectedQuestions
       : [selectedQuestions].filter(Boolean);
+
+    if (questionsList.length > 0) {
+      const catCheck = await validateStageQuestionCategories(normalizedStage, questionsList);
+      if (!catCheck.valid) {
+        if (req.xhr || req.headers.accept?.includes('application/json')) {
+          return res.status(400).json({ success: false, message: catCheck.message });
+        }
+        req.flash('error', catCheck.message);
+        return safeRedirect(req, res, createRedirectUrl, next);
+      }
+    }
 
     const parsedDuration = Math.max(1, parseInt(durationMinutes, 10) || (isPracticalStage ? 65 : 60));
     const parsedTotalMarks = Math.max(1, parseFloat(totalMarks) || (isPracticalStage ? 30 : 100));
@@ -293,11 +333,23 @@ exports.edit = async (req, res, next) => {
       await exam.save();
     }
 
-    const [courses, categories, availableQuestions] = await Promise.all([
+    const examStage = (exam.stage || 'theory') === 'practical' ? 'practical' : 'theory';
+    const stageRegex = examStage === 'practical' ? /^practical$/i : /^theory$/i;
+    const [courses, categories, stageQuestions] = await Promise.all([
       Course.find({ isActive: true }).select('title slug').sort({ title: 1 }),
       QuestionBank.distinct('category'),
-      QuestionBank.find({ status: 'active' }).select('questionText questionType category topic marks difficulty'),
+      QuestionBank.find({ status: 'active', category: stageRegex }).select('questionText questionType category topic marks difficulty'),
     ]);
+
+    // Preserve any already-attached legacy questions on this exam without migrating/deleting them
+    const seenQ = new Set(stageQuestions.map((q) => String(q._id)));
+    const availableQuestions = [...stageQuestions];
+    for (const sq of exam.selectedQuestions || []) {
+      if (sq && sq._id && !seenQ.has(String(sq._id))) {
+        seenQ.add(String(sq._id));
+        availableQuestions.push(sq);
+      }
+    }
 
     res.render('admin/examinations/edit', {
       title: `Edit Exam: ${exam.title}`,
@@ -389,6 +441,14 @@ exports.update = async (req, res, next) => {
         ? selectedQuestions
         : [selectedQuestions].filter(Boolean);
       if (questionsList.length > 0) {
+        const catCheck = await validateStageQuestionCategories(exam.stage || 'theory', questionsList, exam.selectedQuestions);
+        if (!catCheck.valid) {
+          if (req.xhr || req.headers.accept?.includes('application/json')) {
+            return res.status(400).json({ success: false, message: catCheck.message });
+          }
+          req.flash('error', catCheck.message);
+          return safeRedirect(req, res, `/admin/examinations/${exam._id}/edit`, next);
+        }
         exam.selectedQuestions = questionsList;
       }
     } else {
@@ -496,6 +556,34 @@ exports.destroy = async (req, res) => {
     }
 
     const ExamAttempt = require('../../models/ExamAttempt');
+
+    /**
+     * Validate that selected QuestionBank items match the examination stage ('theory' -> Theory, 'practical' -> Practical).
+     * Allows preserving pre-existing legacy IDs when editing historical exams.
+     */
+    async function validateStageQuestionCategories(stage, questionIds, preservedLegacyIds = []) {
+      const normalizedStage = stage === 'practical' ? 'practical' : (stage === 'live' ? 'live' : 'theory');
+      if (!Array.isArray(questionIds) || questionIds.length === 0 || normalizedStage === 'live') {
+        return { valid: true, questions: [] };
+      }
+      const preservedSet = new Set((preservedLegacyIds || []).map((id) => String(id._id || id)));
+      const docs = await QuestionBank.find({ _id: { $in: questionIds }, status: { $ne: 'archived' } })
+        .select('_id category marks')
+        .lean();
+
+      const expectedRegex = normalizedStage === 'practical' ? /^practical$/i : /^theory$/i;
+      const expectedLabel = normalizedStage === 'practical' ? 'Practical' : 'Theory';
+      const mismatched = docs.filter((q) => !preservedSet.has(String(q._id)) && !expectedRegex.test(String(q.category || '').trim()));
+
+      if (mismatched.length > 0) {
+        return {
+          valid: false,
+          message: `${expectedLabel} examinations can only include ${expectedLabel} category questions.`,
+          questions: docs,
+        };
+      }
+      return { valid: true, questions: docs };
+    }
     const ExamResult = require('../../models/ExamResult');
 
     const [hasAttempt, hasResult] = await Promise.all([

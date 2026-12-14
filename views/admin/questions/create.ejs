@@ -35,8 +35,14 @@
 
               <div class="col-md-3">
                 <label class="form-label fw-semibold">Category <span class="text-danger">*</span></label>
+                <div class="btn-group btn-group-sm d-flex mb-1" role="group" aria-label="Stage Category Quick Pick">
+                  <button type="button" class="btn btn-outline-primary"
+                    onclick="document.querySelector('input[name=category]').value='Theory'">Theory</button>
+                  <button type="button" class="btn btn-outline-warning text-dark"
+                    onclick="document.querySelector('input[name=category]').value='Practical'">Practical</button>
+                </div>
                 <input type="text" name="category" class="form-control" list="categoryList"
-                  placeholder="e.g. ETCP, Class 10" required>
+                  placeholder="Theory or Practical" required>
                 <datalist id="categoryList">
                   <% categories.forEach(cat=> { %>
                     <option value="<%= cat %>">
