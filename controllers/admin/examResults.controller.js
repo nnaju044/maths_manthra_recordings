@@ -358,12 +358,51 @@ exports.show = async (req, res, next) => {
         : null,
     ]);
 
+    const snapshotList = (examResult.attemptId && examResult.attemptId.questionSnapshot) || [];
+    const snapshotById = new Map(snapshotList.map((q) => [String(q._id), q]));
+    const orderById = new Map(snapshotList.map((q, idx) => [String(q._id), idx]));
+
+    const sortedResponses = responses.slice().sort((a, b) => {
+      const ia = orderById.has(String(a.snapshotQuestionId)) ? orderById.get(String(a.snapshotQuestionId)) : 999999;
+      const ib = orderById.has(String(b.snapshotQuestionId)) ? orderById.get(String(b.snapshotQuestionId)) : 999999;
+      return ia - ib;
+    });
+
+    const detailedResponses = sortedResponses.map((resp) => {
+      const snap = snapshotById.get(String(resp.snapshotQuestionId)) || null;
+      const orig = resp.originalQuestionId || null;
+      const options = (snap?.options && snap.options.length ? snap.options : orig?.options) || [];
+      const optionMap = new Map(options.map((o) => [String(o.optionId), o.text]));
+
+      const formatAns = (val) => {
+        if (val === null || val === undefined || val === '') return '—';
+        if (Array.isArray(val)) {
+          return val.length ? val.map((v) => optionMap.get(String(v)) || String(v)).join(', ') : '—';
+        }
+        return optionMap.get(String(val)) || String(val);
+      };
+
+      const rawCorrect =
+        (snap?.privateAnswerKeys?.correctAnswers?.length ? snap.privateAnswerKeys.correctAnswers : null) ||
+        (snap?.privateAnswerKeys?.acceptedAnswers?.length ? snap.privateAnswerKeys.acceptedAnswers : null) ||
+        (orig?.correctAnswers?.length ? orig.correctAnswers : null) ||
+        (orig?.acceptedAnswers?.length ? orig.acceptedAnswers : null) ||
+        [];
+
+      return {
+        ...resp,
+        questionText: snap?.questionText || orig?.questionText || '[Question unavailable / deleted]',
+        studentAnswerDisplay: formatAns(resp.studentAnswer),
+        correctAnswerDisplay: rawCorrect.length ? formatAns(rawCorrect) : 'Manual / Subjective',
+      };
+    });
+
     if (wantsJson(req)) {
       return res.json({
         success: true,
         type: 'exam',
         examResult,
-        responses,
+        responses: detailedResponses,
         previousAttempts,
         progress,
       });
@@ -376,7 +415,7 @@ exports.show = async (req, res, next) => {
       type: 'exam',
       session: null,
       examResult,
-      responses,
+      responses: detailedResponses,
       previousAttempts,
       progress,
     });

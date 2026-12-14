@@ -1,14 +1,14 @@
 <div class="d-flex justify-content-between align-items-center mb-4">
   <div>
     <h4 class="fw-bold mb-1">Practical Examinations</h4>
-    <p class="text-muted small mb-0">Manage Stage 2 Practical Examinations (30 marks, 65-minute timer, email submission).</p>
+    <p class="text-muted small mb-0">Manage Stage 2 Practical Examinations (Question Bank, 30 marks, 65-minute timer, automatic evaluation).</p>
   </div>
   <div class="d-flex gap-2">
-    <a href="/admin/practical-submissions" class="btn btn-outline-primary btn-sm">
-      <i class="bi bi-inbox me-1"></i> Practical Submissions
+    <a href="/admin/exam-results?tab=practical" class="btn btn-outline-primary btn-sm">
+      <i class="bi bi-bar-chart-line me-1"></i> Practical Results
     </a>
     <a href="/admin/practical-examinations/create" class="btn btn-primary btn-sm">
-      <i class="bi bi-plus-lg me-1"></i> Create Practical Exam
+      <i class="bi bi-plus-lg me-1"></i> Create Practical Examination
     </a>
   </div>
 </div>
@@ -20,27 +20,40 @@
         <tr>
           <th>Title</th>
           <th>Course</th>
-          <th>Tasks / Marks</th>
+          <th>Questions / Marks</th>
           <th>Duration / Pass</th>
-          <th>Submission Email</th>
+          <th>Candidate Link</th>
           <th>Status</th>
-          <th>Submissions</th>
+          <th>Attempts</th>
           <th class="text-end">Actions</th>
         </tr>
       </thead>
       <tbody>
         <% if (exams && exams.length > 0) { %>
           <% exams.forEach((exam) => { %>
+            <% const qCount = exam.questionCount || 0; %>
+            <% const qMarks = exam.questionTotalMarks || 0; %>
             <tr>
               <td class="fw-semibold"><%= exam.title %></td>
               <td><%= exam.courseId ? exam.courseId.title : 'Unlinked' %></td>
               <td>
-                <span class="badge <%= exam.taskTotalMarks === 30 ? 'bg-success' : 'bg-warning text-dark' %>">
-                  <%= exam.taskCount %> tasks (<%= exam.taskTotalMarks %> / 30)
+                <span class="badge <%= qMarks === (exam.totalMarks || 30) ? 'bg-success' : 'bg-warning text-dark' %>">
+                  <%= qCount %> Qs (<%= qMarks %> / <%= exam.totalMarks || 30 %> pts)
                 </span>
               </td>
-              <td><%= exam.durationMinutes || 65 %>m / Pass: <%= exam.passingMarks || 15 %>/30</td>
-              <td class="font-monospace"><%= exam.submissionEmail || '—' %></td>
+              <td><%= exam.durationMinutes || 65 %>m / Pass: <%= exam.passingMarks ?? 20 %>/<%= exam.totalMarks || 30 %></td>
+              <td>
+                <% if (exam.publicToken) { %>
+                  <div class="input-group input-group-sm" style="max-width: 210px;">
+                    <input type="text" class="form-control form-control-sm font-monospace" id="plink_<%= exam._id %>" value="<%= typeof appUrl !== 'undefined' ? appUrl : '' %>/exam/<%= exam.publicToken %>" readonly>
+                    <button type="button" class="btn btn-outline-secondary js-copy-link" data-target="plink_<%= exam._id %>" title="Copy Candidate Link">
+                      <i class="bi bi-clipboard"></i>
+                    </button>
+                  </div>
+                <% } else { %>
+                  <span class="text-muted">—</span>
+                <% } %>
+              </td>
               <td>
                 <span class="badge <%= exam.status === 'published' ? 'bg-success' : 'bg-secondary' %>">
                   <%= exam.status %>
@@ -48,15 +61,14 @@
               </td>
               <td><%= exam.submissionCount || 0 %></td>
               <td class="text-end">
-                <a href="/admin/practical-examinations/<%= exam._id %>/tasks" class="btn btn-outline-primary btn-sm">Tasks</a>
-                <a href="/admin/practical-examinations/<%= exam._id %>/edit" class="btn btn-outline-secondary btn-sm">Edit</a>
+                <a href="/admin/examinations/<%= exam._id %>/edit" class="btn btn-outline-secondary btn-sm">Edit</a>
                 <form method="POST" action="/admin/practical-examinations/<%= exam._id %>/publish" class="d-inline">
                   <input type="hidden" name="status" value="<%= exam.status === 'published' ? 'draft' : 'published' %>">
                   <button type="submit" class="btn btn-sm <%= exam.status === 'published' ? 'btn-outline-warning' : 'btn-outline-success' %>">
                     <%= exam.status === 'published' ? 'Unpublish' : 'Publish' %>
                   </button>
                 </form>
-                <a href="/admin/practical-submissions" class="btn btn-outline-dark btn-sm">Evaluate</a>
+                <a href="/admin/exam-results?tab=practical&examinationId=<%= exam._id %>" class="btn btn-outline-dark btn-sm">Results</a>
               </td>
             </tr>
           <% }) %>
@@ -69,3 +81,16 @@
     </table>
   </div>
 </div>
+
+<script>
+  document.querySelectorAll('.js-copy-link').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var id = this.getAttribute('data-target');
+      var inp = document.getElementById(id);
+      if (inp) {
+        inp.select();
+        navigator.clipboard?.writeText(inp.value).catch(function () {});
+      }
+    });
+  });
+</script>

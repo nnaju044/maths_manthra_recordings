@@ -119,14 +119,16 @@ exports.create = async (req, res, next) => {
       QuestionBank.find({ status: 'active' }).select('questionText questionType category topic marks difficulty'),
     ]);
 
+    const defaultStage = req.query.stage === 'practical' ? 'practical' : 'theory';
     res.render('admin/examinations/create', {
-      title: 'Create Examination — Maths Manthra',
+      title: defaultStage === 'practical' ? 'Create Practical Examination — Maths Manthra' : 'Create Examination — Maths Manthra',
       layout: 'layouts/admin',
-      currentPage: 'examinations-manage',
+      currentPage: defaultStage === 'practical' ? 'practical-examinations' : 'examinations-manage',
       courses,
       categories,
       availableQuestions,
       examination: null,
+      defaultStage,
     });
   } catch (err) {
     next(err);
@@ -145,14 +147,15 @@ exports.store = async (req, res, next) => {
       title,
       description = '',
       instructions = '',
-      category,
+      category = 'Practical',
       courseId,
+      stage = 'theory',
       availabilityMode = 'anytime',
       startAt,
       endAt,
-      durationMinutes = 60,
-      totalMarks = 100,
-      passingMarks = 40,
+      durationMinutes,
+      totalMarks,
+      passingMarks,
       maxAttempts = 3,
       negativeMarking,
       randomizeQuestions,
@@ -166,9 +169,13 @@ exports.store = async (req, res, next) => {
       certificateEnabled,
     } = req.body;
 
+    const normalizedStage = ['theory', 'practical', 'live'].includes(stage) ? stage : 'theory';
+    const isPracticalStage = normalizedStage === 'practical';
+    const createRedirectUrl = isPracticalStage ? '/admin/practical-examinations/create' : '/admin/examinations/create';
+
     if (!title || !category) {
       req.flash('error', 'Please provide Examination Title and Category.');
-      return safeRedirect(req, res, '/admin/examinations/create', next);
+      return safeRedirect(req, res, createRedirectUrl, next);
     }
 
     let parsedStartAt = null;
@@ -176,19 +183,48 @@ exports.store = async (req, res, next) => {
     if (availabilityMode === 'scheduled') {
       if (!startAt || !endAt) {
         req.flash('error', 'Scheduled examinations require both Start Date/Time and End Date/Time.');
-        return safeRedirect(req, res, '/admin/examinations/create', next);
+        return safeRedirect(req, res, createRedirectUrl, next);
       }
       parsedStartAt = new Date(startAt);
       parsedEndAt = new Date(endAt);
       if (parsedEndAt <= parsedStartAt) {
         req.flash('error', 'Scheduled End Date must be after Start Date.');
-        return safeRedirect(req, res, '/admin/examinations/create', next);
+        return safeRedirect(req, res, createRedirectUrl, next);
       }
     }
 
     const questionsList = Array.isArray(selectedQuestions)
       ? selectedQuestions
       : [selectedQuestions].filter(Boolean);
+
+    const parsedDuration = Math.max(1, parseInt(durationMinutes, 10) || (isPracticalStage ? 65 : 60));
+    const parsedTotalMarks = Math.max(1, parseFloat(totalMarks) || (isPracticalStage ? 30 : 100));
+    const rawPass = passingMarks !== undefined && passingMarks !== '' ? parseFloat(passingMarks) : (isPracticalStage ? 20 : 40);
+    const parsedPassingMarks = Math.max(0, Number.isFinite(rawPass) ? rawPass : (isPracticalStage ? 20 : 40));
+
+    if (isPracticalStage && status === 'published') {
+      if (questionsList.length === 0) {
+        req.flash('error', 'Cannot publish a Practical examination without selecting questions from the Question Bank.');
+        return safeRedirect(req, res, createRedirectUrl, next);
+      }
+      const pickedQuestions = await QuestionBank.find({ _id: { $in: questionsList }, status: { $ne: 'archived' } }).select('marks').lean();
+      const questionMarksSum = pickedQuestions.reduce((s, q) => s + Number(q.marks || 0), 0);
+      if (questionMarksSum !== parsedTotalMarks) {
+        req.flash('error', `Selected question marks (${questionMarksSum}) must equal Total Marks (${parsedTotalMarks}) before publishing.`);
+        return safeRedirect(req, res, createRedirectUrl, next);
+      }
+      if (courseId) {
+        const alreadyPublished = await Examination.findOne({
+          courseId,
+          stage: 'practical',
+          status: 'published',
+        }).select('title').lean();
+        if (alreadyPublished) {
+          req.flash('error', `Cannot publish: "${alreadyPublished.title}" is already published for this course. Please unpublish it first.`);
+          return safeRedirect(req, res, '/admin/practical-examinations', next);
+        }
+      }
+    }
 
     let thumbnail = null;
     if (req.file) {
@@ -201,14 +237,15 @@ exports.store = async (req, res, next) => {
       instructions: instructions.trim(),
       category: category.trim(),
       courseId: courseId || null,
+      stage: normalizedStage,
       thumbnail,
       status,
       availabilityMode,
       startAt: parsedStartAt,
       endAt: parsedEndAt,
-      durationMinutes: Math.max(1, parseInt(durationMinutes) || 60),
-      totalMarks: Math.max(1, parseFloat(totalMarks) || 100),
-      passingMarks: Math.max(0, parseFloat(passingMarks) || 40),
+      durationMinutes: parsedDuration,
+      totalMarks: parsedTotalMarks,
+      passingMarks: parsedPassingMarks,
       maxAttempts: Math.max(1, parseInt(maxAttempts) || 3),
       negativeMarking: negativeMarking === 'true' || negativeMarking === true,
       randomizeQuestions: randomizeQuestions === 'true' || randomizeQuestions === true,
@@ -224,7 +261,7 @@ exports.store = async (req, res, next) => {
     });
 
     req.flash('success', `Examination "${exam.title}" created successfully.`);
-    return safeRedirect(req, res, '/admin/examinations', next);
+    return safeRedirect(req, res, isPracticalStage ? '/admin/practical-examinations' : '/admin/examinations', next);
   } catch (err) {
     if (err && err.code === 11000 && err.keyPattern && err.keyPattern.submissionToken) {
       req.flash('success', 'Examination already created.');
@@ -368,7 +405,7 @@ exports.update = async (req, res, next) => {
     await exam.save();
 
     req.flash('success', `Examination "${exam.title}" updated successfully.`);
-    return safeRedirect(req, res, '/admin/examinations', next);
+    return safeRedirect(req, res, (exam.stage || 'theory') === 'practical' ? '/admin/practical-examinations' : '/admin/examinations', next);
   } catch (err) {
     next(err);
   }
@@ -394,18 +431,30 @@ exports.updateStatus = async (req, res, next) => {
 
     // Validation before publishing
     if (status === 'published') {
-      if ((exam.stage || 'theory') === 'practical' && exam.courseId) {
-        const alreadyPublished = await Examination.findOne({
-          _id: { $ne: exam._id },
-          courseId: exam.courseId,
-          stage: 'practical',
-          status: 'published',
-        })
-          .select('title')
-          .lean();
-        if (alreadyPublished) {
-          req.flash('error', `Cannot publish: "${alreadyPublished.title}" is already published for this course. Please unpublish it first.`);
-          return safeRedirect(req, res, '/admin/examinations', next);
+      if ((exam.stage || 'theory') === 'practical') {
+        if (!exam.selectedQuestions || exam.selectedQuestions.length === 0) {
+          req.flash('error', 'Cannot publish a Practical examination without selected Question Bank questions.');
+          return safeRedirect(req, res, '/admin/practical-examinations', next);
+        }
+        const pickedQuestions = await QuestionBank.find({ _id: { $in: exam.selectedQuestions }, status: { $ne: 'archived' } }).select('marks').lean();
+        const marksSum = pickedQuestions.reduce((s, q) => s + Number(q.marks || 0), 0);
+        if (marksSum !== Number(exam.totalMarks || 30)) {
+          req.flash('error', `Selected question marks (${marksSum}) must equal Total Marks (${exam.totalMarks || 30}) before publishing.`);
+          return safeRedirect(req, res, '/admin/practical-examinations', next);
+        }
+        if (exam.courseId) {
+          const alreadyPublished = await Examination.findOne({
+            _id: { $ne: exam._id },
+            courseId: exam.courseId,
+            stage: 'practical',
+            status: 'published',
+          })
+            .select('title')
+            .lean();
+          if (alreadyPublished) {
+            req.flash('error', `Cannot publish: "${alreadyPublished.title}" is already published for this course. Please unpublish it first.`);
+            return safeRedirect(req, res, '/admin/practical-examinations', next);
+          }
         }
       }
       if ((exam.stage || 'theory') === 'theory' && (!exam.selectedQuestions || exam.selectedQuestions.length === 0)) {

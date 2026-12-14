@@ -22,6 +22,8 @@ const CertificateStudent = require('../models/CertificateStudent');
 const Examination = require('../models/Examination');
 const ExamAttempt = require('../models/ExamAttempt');
 const ExamResult = require('../models/ExamResult');
+const ExamResponse = require('../models/ExamResponse');
+const QuestionBank = require('../models/QuestionBank');
 const CourseAssessmentProgress = require('../models/CourseAssessmentProgress');
 const LiveExaminationSession = require('../models/LiveExaminationSession');
 
@@ -71,7 +73,7 @@ function makeRequest(port, { method = 'GET', path, cookies = '', headers = {}, b
   const port = server.address().port;
   const ts = Date.now();
 
-  let admin, course, stuPass, stuFail, examTheory, examPrac, att1, att2, attPrac, resPass1, resPass2, resFail, resPrac, liveSess;
+  let admin, course, stuPass, stuFail, examTheory, examPrac, q1, att1, att2, attPrac, resPass1, resPass2, resFail, resPrac, liveSess;
 
   try {
     admin = await User.create({ name: 'Res Admin', email: `res_adm_${ts}@example.com`, password: 'TestPass123!' });
@@ -82,8 +84,66 @@ function makeRequest(port, { method = 'GET', path, cookies = '', headers = {}, b
     examTheory = await Examination.create({ title: `Res Theory ${ts}`, slug: `res-th-${ts}`, category: 'Test', courseId: course._id, stage: 'theory', durationMinutes: 30, totalMarks: 20, passingMarks: 15, status: 'published' });
     examPrac = await Examination.create({ title: `Res Prac ${ts}`, slug: `res-pr-${ts}`, category: 'Test', courseId: course._id, stage: 'practical', durationMinutes: 65, totalMarks: 30, passingMarks: 15, status: 'published' });
 
+    q1 = await QuestionBank.create({
+      questionText: `Res Question ${ts}`,
+      questionType: 'single_choice',
+      category: 'Test',
+      options: [{ optionId: 'opt1', text: 'Answer One' }, { optionId: 'opt2', text: 'Answer Two' }],
+      correctAnswers: ['opt1'],
+      marks: 10,
+    });
+    const deletedQId = new mongoose.Types.ObjectId();
+
     att1 = await ExamAttempt.create({ examinationId: examTheory._id, studentId: stuPass._id, attemptNumber: 1, status: 'submitted', startedAt: new Date(), expiresAt: new Date(Date.now() + 60000), questionSnapshot: [] });
-    att2 = await ExamAttempt.create({ examinationId: examTheory._id, studentId: stuPass._id, attemptNumber: 2, status: 'submitted', startedAt: new Date(), expiresAt: new Date(Date.now() + 60000), questionSnapshot: [] });
+    att2 = await ExamAttempt.create({
+      examinationId: examTheory._id,
+      studentId: stuPass._id,
+      attemptNumber: 2,
+      status: 'submitted',
+      startedAt: new Date(Date.now() - 300000),
+      submittedAt: new Date(),
+      expiresAt: new Date(Date.now() + 60000),
+      questionSnapshot: [
+        {
+          questionId: q1._id,
+          questionText: q1.questionText,
+          questionType: 'single_choice',
+          options: q1.options,
+          marks: 10,
+          privateAnswerKeys: { correctAnswers: ['opt1'] },
+        },
+        {
+          questionId: deletedQId,
+          questionText: 'Deleted Question Snapshot Text',
+          questionType: 'single_choice',
+          options: [{ optionId: 'x', text: 'Choice X' }],
+          marks: 10,
+          privateAnswerKeys: { correctAnswers: ['x'] },
+        },
+      ],
+    });
+    await ExamResponse.create([
+      {
+        attemptId: att2._id,
+        examinationId: examTheory._id,
+        studentId: stuPass._id,
+        snapshotQuestionId: att2.questionSnapshot[0]._id,
+        originalQuestionId: q1._id,
+        studentAnswer: 'opt1',
+        isCorrect: true,
+        marksAwarded: 10,
+      },
+      {
+        attemptId: att2._id,
+        examinationId: examTheory._id,
+        studentId: stuPass._id,
+        snapshotQuestionId: att2.questionSnapshot[1]._id,
+        originalQuestionId: deletedQId,
+        studentAnswer: 'x',
+        isCorrect: true,
+        marksAwarded: 8,
+      },
+    ]);
     attPrac = await ExamAttempt.create({ examinationId: examPrac._id, studentId: stuPass._id, attemptNumber: 1, status: 'submitted', startedAt: new Date(), expiresAt: new Date(Date.now() + 60000), questionSnapshot: [] });
 
     resPass1 = await ExamResult.create({ attemptId: att1._id, examinationId: examTheory._id, studentId: stuPass._id, attemptNumber: 1, obtainedMarks: 16, totalAvailableMarks: 20, percentage: 80, isPassed: true, resultStatus: 'finalized' });
@@ -151,19 +211,35 @@ function makeRequest(port, { method = 'GET', path, cookies = '', headers = {}, b
     assert.strictEqual(eligJson.eligibleRows[0].certificateApproved, true);
     assert.strictEqual(eligJson.eligibleRows[0].progressCardApproved, false);
 
-    // 5b. Detail view
+    // 5b. Detail view (JSON + HTML, originalQuestionId populate + deleted question snapshot fallback)
     const detailRes = await makeRequest(port, { path: `/admin/exam-results/exam/${resPass2._id}`, cookies });
     assert.strictEqual(detailRes.statusCode, 200);
     const detailJson = JSON.parse(detailRes.body);
     assert.strictEqual(detailJson.previousAttempts.length, 2, 'Previous attempts included');
+    assert.strictEqual(detailJson.responses.length, 2);
+    assert.strictEqual(detailJson.responses[0].studentAnswerDisplay, 'Answer One');
+    assert.strictEqual(detailJson.responses[0].correctAnswerDisplay, 'Answer One');
+    assert.strictEqual(detailJson.responses[1].questionText, 'Deleted Question Snapshot Text');
+
+    const detailHtml = await makeRequest(port, {
+      path: `/admin/exam-results/exam/${resPass2._id}`,
+      cookies,
+      headers: { Accept: 'text/html' },
+    });
+    assert.strictEqual(detailHtml.statusCode, 200);
+    assert.ok(detailHtml.body.includes('id="adminSidebar"'), 'Detail HTML must include admin sidebar');
+    assert.ok(detailHtml.body.includes('Deleted Question Snapshot Text'), 'Detail HTML must render snapshot question');
+    assert.ok(detailHtml.body.includes('Attempt History'), 'Detail HTML must render attempt history');
 
     console.log('  ✔ All 11 Exam Results assertions passed!');
     console.log('\n🎉 ALL ADMIN EXAM RESULTS REGRESSION TESTS PASSED!');
   } finally {
     await LiveExaminationSession.deleteMany({ studentId: { $in: [stuPass?._id, stuFail?._id].filter(Boolean) } });
     await CourseAssessmentProgress.deleteMany({ studentId: { $in: [stuPass?._id, stuFail?._id].filter(Boolean) } });
+    await ExamResponse.deleteMany({ studentId: { $in: [stuPass?._id, stuFail?._id].filter(Boolean) } });
     await ExamResult.deleteMany({ studentId: { $in: [stuPass?._id, stuFail?._id].filter(Boolean) } });
     await ExamAttempt.deleteMany({ studentId: { $in: [stuPass?._id, stuFail?._id].filter(Boolean) } });
+    if (q1) await QuestionBank.deleteOne({ _id: q1._id });
     if (examTheory) await Examination.deleteOne({ _id: examTheory._id });
     if (examPrac) await Examination.deleteOne({ _id: examPrac._id });
     if (stuPass) await CertificateStudent.deleteOne({ _id: stuPass._id });

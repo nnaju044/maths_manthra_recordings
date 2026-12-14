@@ -148,8 +148,14 @@ function fetchPage(port, reqPath, cookies = '') {
 
     await page.goto(`http://127.0.0.1:${port}/admin/exam-results`);
     assert.strictEqual(await page.isVisible('#adminSidebar'), true, 'Desktop sidebar visible on Exam Results');
+    if (process.env.SCREENSHOT_DIR) {
+      await page.screenshot({ path: `${process.env.SCREENSHOT_DIR}/exam_results_list_sidebar.png`, fullPage: true });
+    }
     await Promise.all([page.waitForNavigation(), page.click('a:has-text("View")')]);
     assert.strictEqual(await page.isVisible('#adminSidebar'), true, 'Desktop sidebar retained on View Result detail page');
+    if (process.env.SCREENSHOT_DIR) {
+      await page.screenshot({ path: `${process.env.SCREENSHOT_DIR}/exam_result_detail_sidebar.png`, fullPage: true });
+    }
 
     await page.setViewportSize({ width: 390, height: 844 });
     assert.strictEqual(await page.isVisible('#sidebarToggle'), true, 'Mobile sidebar toggle visible at 390px');

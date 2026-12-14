@@ -672,25 +672,11 @@ exports.startAttempt = async (req, res) => {
       return res.redirect(`/exams/${exam.slug}`);
     }
 
-    // Determine questions to snapshot (or practical tasks for practical stage)
+    // Determine questions to snapshot (both Theory and Practical use QuestionBank)
     const isPractical = (exam.stage || 'theory') === 'practical';
     let questionsToSnapshot = [];
-    let practicalTasksSnapshot = [];
-    if (isPractical) {
-      const PracticalTask = require('../models/PracticalTask');
-      const liveTasks = await PracticalTask.find({ examinationId: exam._id })
-        .sort({ displayOrder: 1, createdAt: 1 })
-        .lean();
-      practicalTasksSnapshot = liveTasks.map((t, idx) => ({
-        originalTaskId: t._id,
-        title: t.title,
-        description: t.description || '',
-        instructions: t.instructions || '',
-        maxMarks: t.maxMarks,
-        attachments: (t.attachments || []).map((a) => ({ label: a.label, url: a.url })),
-        displayOrder: t.displayOrder || idx + 1,
-      }));
-    } else {
+    const practicalTasksSnapshot = [];
+    if (true) {
       if (exam.questionSelectionMode === 'manual') {
         questionsToSnapshot = await QuestionBank.find({
           _id: { $in: exam.selectedQuestions },
@@ -756,7 +742,7 @@ exports.startAttempt = async (req, res) => {
     });
 
     const now = new Date();
-    const durationMinutes = isPractical ? 65 : (exam.durationMinutes || 60);
+    const durationMinutes = exam.durationMinutes || (isPractical ? 65 : 60);
     const durationMs = durationMinutes * 60 * 1000;
     let expiresAt = new Date(now.getTime() + durationMs);
 
@@ -866,7 +852,8 @@ exports.showRunner = async (req, res) => {
       return res.redirect(`/exams/results/${attempt._id}`);
     }
 
-    if ((exam.stage || 'theory') === 'practical') {
+    // Legacy archival support ONLY if an older practical attempt has no QuestionBank snapshot
+    if ((exam.stage || 'theory') === 'practical' && (!attempt.questionSnapshot || attempt.questionSnapshot.length === 0)) {
       let practicalTasks = Array.isArray(attempt.practicalTaskSnapshot) && attempt.practicalTaskSnapshot.length > 0
         ? attempt.practicalTaskSnapshot.slice().sort((a, b) => (a.displayOrder || 0) - (b.displayOrder || 0))
         : null;
@@ -1238,11 +1225,14 @@ async function finalizeAttempt(attemptId, finalStatus = 'submitted') {
 
   // Calculate percentage and pass status
   const exam = await Examination.findById(attempt.examinationId);
-  if (exam && (exam.stage || 'theory') === 'practical') {
+  // Only mark pending evaluation for legacy non-QuestionBank practical attempts
+  if (exam && (exam.stage || 'theory') === 'practical' && (!attempt.questionSnapshot || attempt.questionSnapshot.length === 0)) {
     totalAvailableMarks = 30;
     pendingManualCount = 1;
   }
-  const passingMarks = exam ? (exam.passingMarks || 40) : 40;
+  const passingMarks = exam && exam.passingMarks !== undefined && exam.passingMarks !== null
+    ? exam.passingMarks
+    : (exam && exam.stage === 'practical' ? 20 : 40);
   const percentage = totalAvailableMarks > 0
     ? Math.max(0, Math.round((obtainedMarks / totalAvailableMarks) * 1000) / 10)
     : 0;
@@ -1476,6 +1466,8 @@ exports.downloadResultPdf = async (req, res) => {
     return res.redirect('/exams');
   }
 };
+
+exports.finalizeAttempt = finalizeAttempt;
 
 /**
  * GET /exams/live-status

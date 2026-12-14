@@ -21,6 +21,11 @@
               <i class="bi bi-file-earmark-check display-4"></i>
             <% } %>
           </div>
+          <div class="mb-2">
+            <span class="badge bg-light text-dark text-uppercase">
+              <%= (exam.stage || 'theory') === 'practical' ? 'STAGE 2 / PRACTICAL' : 'STAGE 1 / THEORY' %>
+            </span>
+          </div>
           <h3 class="fw-bold mb-1"><%= exam.title %></h3>
           <p class="small mb-0 opacity-75">Attempt #<%= attempt.attemptNumber %> &bull; Submitted <%= new Date(attempt.submittedAt || attempt.updatedAt).toLocaleString() %></p>
         </div>

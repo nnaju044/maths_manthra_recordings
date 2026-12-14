@@ -1,16 +1,17 @@
+<% const activeStage = (typeof defaultStage !== 'undefined' && defaultStage === 'practical') ? 'practical' : 'theory'; %>
 <div class="container-fluid py-4">
   <div class="d-flex justify-content-between align-items-center mb-4">
     <div>
-      <h3 class="fw-bold mb-1"><i class="bi bi-plus-circle me-2 text-primary"></i>Create Examination</h3>
+      <h3 class="fw-bold mb-1"><i class="bi bi-plus-circle me-2 text-primary"></i><%= activeStage === 'practical' ? 'Create Practical Examination' : 'Create Examination' %></h3>
       <nav aria-label="breadcrumb">
         <ol class="breadcrumb mb-0 small">
-          <li class="breadcrumb-item"><a href="/admin/examinations">Examinations</a></li>
+          <li class="breadcrumb-item"><a href="<%= activeStage === 'practical' ? '/admin/practical-examinations' : '/admin/examinations' %>"><%= activeStage === 'practical' ? 'Practical Examinations' : 'Examinations' %></a></li>
           <li class="breadcrumb-item active" aria-current="page">Create</li>
         </ol>
       </nav>
     </div>
-    <a href="/admin/examinations" class="btn btn-outline-secondary btn-sm">
-      <i class="bi bi-arrow-left me-1"></i> Back to Examinations
+    <a href="<%= activeStage === 'practical' ? '/admin/practical-examinations' : '/admin/examinations' %>" class="btn btn-outline-secondary btn-sm">
+      <i class="bi bi-arrow-left me-1"></i> Back
     </a>
   </div>
 
@@ -24,14 +25,22 @@
             <!-- 1. Basic Information -->
             <h5 class="fw-bold mb-3 border-bottom pb-2 text-primary"><i class="bi bi-info-circle me-2"></i>1. Basic Information</h5>
             <div class="row g-3 mb-4">
-              <div class="col-md-8">
+              <div class="col-md-5">
                 <label class="form-label fw-semibold">Examination Title <span class="text-danger">*</span></label>
                 <input type="text" name="title" class="form-control" placeholder="e.g. ETCP Final Certification Examination" required>
               </div>
 
+              <div class="col-md-3">
+                <label class="form-label fw-semibold">Assessment Stage <span class="text-danger">*</span></label>
+                <select name="stage" id="examStageSelect" class="form-select" required>
+                  <option value="theory" <%= activeStage === 'theory' ? 'selected' : '' %>>Stage 1: Theory</option>
+                  <option value="practical" <%= activeStage === 'practical' ? 'selected' : '' %>>Stage 2: Practical</option>
+                </select>
+              </div>
+
               <div class="col-md-4">
                 <label class="form-label fw-semibold">Category <span class="text-danger">*</span></label>
-                <input type="text" name="category" class="form-control" list="categoryList" placeholder="e.g. ETCP, Class 10" required>
+                <input type="text" name="category" id="examCategoryInput" class="form-control" list="categoryList" value="<%= activeStage === 'practical' ? 'Practical' : '' %>" placeholder="e.g. ETCP, Practical" required>
                 <datalist id="categoryList">
                   <% categories.forEach(cat => { %>
                     <option value="<%= cat %>">
@@ -93,17 +102,17 @@
             <div class="row g-3 mb-4">
               <div class="col-md-3">
                 <label class="form-label fw-semibold">Duration (Minutes) <span class="text-danger">*</span></label>
-                <input type="number" min="1" name="durationMinutes" class="form-control" value="60" required>
+                <input type="number" min="1" name="durationMinutes" id="durationMinutesInput" class="form-control" value="<%= activeStage === 'practical' ? 65 : 60 %>" required>
               </div>
 
               <div class="col-md-3">
                 <label class="form-label fw-semibold">Total Marks <span class="text-danger">*</span></label>
-                <input type="number" min="1" name="totalMarks" class="form-control" value="100" required>
+                <input type="number" min="1" name="totalMarks" id="totalMarksInput" class="form-control" value="<%= activeStage === 'practical' ? 30 : 100 %>" required>
               </div>
 
               <div class="col-md-3">
                 <label class="form-label fw-semibold">Passing Marks <span class="text-danger">*</span></label>
-                <input type="number" min="0" name="passingMarks" class="form-control" value="40" required>
+                <input type="number" min="0" name="passingMarks" id="passingMarksInput" class="form-control" value="<%= activeStage === 'practical' ? 20 : 40 %>" required>
               </div>
 
               <div class="col-md-3">
@@ -148,14 +157,17 @@
             </div>
 
             <!-- 4. Questions Selection -->
-            <h5 class="fw-bold mb-3 border-bottom pb-2 text-primary"><i class="bi bi-question-diamond me-2"></i>4. Questions Selection</h5>
+            <div class="d-flex justify-content-between align-items-center border-bottom pb-2 mb-3">
+              <h5 class="fw-bold mb-0 text-primary"><i class="bi bi-question-diamond me-2"></i>4. Questions Selection</h5>
+              <span class="badge bg-info text-dark" id="selectedMarksBadge">Selected: 0 / <span id="targetMarksDisplay"><%= activeStage === 'practical' ? 30 : 100 %></span> Marks</span>
+            </div>
             <p class="text-muted small">Select questions from the reusable Question Bank to include in this examination:</p>
             
             <div class="card border p-3 mb-4 bg-light" style="max-height: 360px; overflow-y: auto;">
               <% if (availableQuestions && availableQuestions.length > 0) { %>
                 <% availableQuestions.forEach(q => { %>
                   <div class="form-check border-bottom py-2">
-                    <input class="form-check-input" type="checkbox" name="selectedQuestions" value="<%= q._id %>" id="q_<%= q._id %>">
+                    <input class="form-check-input js-question-checkbox" data-marks="<%= q.marks || 1 %>" type="checkbox" name="selectedQuestions" value="<%= q._id %>" id="q_<%= q._id %>">
                     <label class="form-check-label small" for="q_<%= q._id %>">
                       <span class="badge bg-secondary-subtle text-secondary me-1"><%= q.questionType.toUpperCase() %></span>
                       <span class="badge bg-light text-dark border me-1"><%= q.category %></span>
@@ -204,8 +216,53 @@
   }
 
   modeSelect.addEventListener('change', updateScheduleVisibility);
+
+  const stageSelect = document.getElementById('examStageSelect');
+  const durationInput = document.getElementById('durationMinutesInput');
+  const totalMarksInput = document.getElementById('totalMarksInput');
+  const passingMarksInput = document.getElementById('passingMarksInput');
+  const categoryInput = document.getElementById('examCategoryInput');
+  const targetMarksDisplay = document.getElementById('targetMarksDisplay');
+  const selectedMarksBadge = document.getElementById('selectedMarksBadge');
+
+  function updateSelectedMarksTotal() {
+    let sum = 0;
+    document.querySelectorAll('.js-question-checkbox:checked').forEach(cb => {
+      sum += parseFloat(cb.getAttribute('data-marks') || '0');
+    });
+    const target = parseFloat(totalMarksInput?.value || '100');
+    if (targetMarksDisplay) targetMarksDisplay.textContent = target;
+    if (selectedMarksBadge) {
+      selectedMarksBadge.innerHTML = 'Selected: ' + sum + ' / <span id="targetMarksDisplay">' + target + '</span> Marks';
+    }
+  }
+
+  if (stageSelect) {
+    stageSelect.addEventListener('change', function () {
+      if (this.value === 'practical') {
+        if (durationInput) durationInput.value = 65;
+        if (totalMarksInput) totalMarksInput.value = 30;
+        if (passingMarksInput) passingMarksInput.value = 20;
+        if (categoryInput && !categoryInput.value.trim()) categoryInput.value = 'Practical';
+      } else {
+        if (durationInput) durationInput.value = 60;
+        if (totalMarksInput) totalMarksInput.value = 100;
+        if (passingMarksInput) passingMarksInput.value = 40;
+      }
+      updateSelectedMarksTotal();
+    });
+  }
+
+  if (totalMarksInput) {
+    totalMarksInput.addEventListener('input', updateSelectedMarksTotal);
+  }
+  document.querySelectorAll('.js-question-checkbox').forEach(cb => {
+    cb.addEventListener('change', updateSelectedMarksTotal);
+  });
+
   document.addEventListener('DOMContentLoaded', function () {
     updateScheduleVisibility();
+    updateSelectedMarksTotal();
     const tokenInput = document.getElementById('submissionToken');
     if (tokenInput && !tokenInput.value) {
       tokenInput.value = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);

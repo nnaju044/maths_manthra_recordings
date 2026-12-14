@@ -76,25 +76,30 @@ async function autoFinalizeExpiredPracticalAttempts(practicalExamIds) {
     );
     if (locked) {
       finalizedCount += 1;
-      const resDoc = await ExamResult.findOneAndUpdate(
-        { attemptId: locked._id },
-        {
-          $setOnInsert: {
-            attemptId: locked._id,
-            examinationId: locked.examinationId,
-            studentId: locked.studentId,
-            attemptNumber: locked.attemptNumber,
-            obtainedMarks: 0,
-            totalAvailableMarks: 30,
-            percentage: 0,
-            pendingManualCount: 1,
-            isPassed: false,
-            resultStatus: 'pending_evaluation',
+      if (Array.isArray(locked.questionSnapshot) && locked.questionSnapshot.length > 0) {
+        const { finalizeAttempt } = require('../exam.student.controller');
+        await finalizeAttempt(locked._id, 'auto_submitted');
+      } else {
+        const resDoc = await ExamResult.findOneAndUpdate(
+          { attemptId: locked._id },
+          {
+            $setOnInsert: {
+              attemptId: locked._id,
+              examinationId: locked.examinationId,
+              studentId: locked.studentId,
+              attemptNumber: locked.attemptNumber,
+              obtainedMarks: 0,
+              totalAvailableMarks: 30,
+              percentage: 0,
+              pendingManualCount: 1,
+              isPassed: false,
+              resultStatus: 'pending_evaluation',
+            },
           },
-        },
-        { upsert: true, new: true }
-      );
-      await assessmentProgressService.syncProgressFromResult(resDoc).catch(() => {});
+          { upsert: true, new: true }
+        );
+        await assessmentProgressService.syncProgressFromResult(resDoc).catch(() => {});
+      }
     }
   }
   return { finalizedCount };
@@ -338,8 +343,10 @@ exports.evaluate = async (req, res) => {
  */
 exports.listExams = async (req, res, next) => {
   try {
+    const QuestionBank = require('../../models/QuestionBank');
     const exams = await Examination.find({ stage: 'practical' })
       .populate('courseId', 'title slug')
+      .populate('selectedQuestions', 'marks')
       .sort({ createdAt: -1 })
       .lean();
 
@@ -364,9 +371,14 @@ exports.listExams = async (req, res, next) => {
     const attemptCountMap = new Map(attemptCounts.map((c) => [String(c._id), c.count]));
 
     const rows = exams.map((exam) => {
+      const selectedList = Array.isArray(exam.selectedQuestions) ? exam.selectedQuestions : [];
+      const selectedMarks = selectedList.reduce((sum, q) => sum + Number(q.marks || 0), 0);
       const stats = taskStatsMap.get(String(exam._id)) || { count: 0, totalMarks: 0 };
+      const usesQuestionBank = selectedList.length > 0;
       return {
         ...exam,
+        questionCount: usesQuestionBank ? selectedList.length : stats.count,
+        questionTotalMarks: usesQuestionBank ? selectedMarks : stats.totalMarks,
         taskCount: stats.count,
         taskTotalMarks: stats.totalMarks,
         submissionCount: attemptCountMap.get(String(exam._id)) || 0,
@@ -393,14 +405,21 @@ exports.listExams = async (req, res, next) => {
  */
 exports.createExamPage = async (req, res, next) => {
   try {
-    const courses = await Course.find({}).select('title slug').sort({ title: 1 }).lean();
-    return res.render('admin/examinations/practical-form', {
-      title: 'Create Practical Examination — Admin',
+    const QuestionBank = require('../../models/QuestionBank');
+    const [courses, categories, availableQuestions] = await Promise.all([
+      Course.find({ isActive: true }).select('title slug').sort({ title: 1 }),
+      QuestionBank.distinct('category'),
+      QuestionBank.find({ status: 'active' }).select('questionText questionType category topic marks difficulty'),
+    ]);
+    return res.render('admin/examinations/create', {
+      title: 'Create Practical Examination — Maths Manthra',
       layout: 'layouts/admin',
       currentPage: 'practical-examinations',
-      exam: null,
       courses,
-      isEdit: false,
+      categories,
+      availableQuestions,
+      examination: null,
+      defaultStage: 'practical',
     });
   } catch (err) {
     return next(err);
@@ -597,15 +616,31 @@ exports.togglePublish = async (req, res, next) => {
         }
       }
 
-      const tasks = await PracticalTask.find({ examinationId: exam._id }).lean();
-      const totalTaskMarks = tasks.reduce((sum, t) => sum + Number(t.maxMarks || 0), 0);
-      if (tasks.length === 0 || totalTaskMarks !== 30) {
-        const msg = `Cannot publish: Practical tasks must total exactly 30 marks (currently ${totalTaskMarks} marks across ${tasks.length} task(s)).`;
-        if (wantsJson(req)) {
-          return res.status(400).json({ success: false, message: msg, totalTaskMarks });
+      const QuestionBank = require('../../models/QuestionBank');
+      const selectedQIds = Array.isArray(exam.selectedQuestions) ? exam.selectedQuestions : [];
+      if (selectedQIds.length > 0) {
+        const picked = await QuestionBank.find({ _id: { $in: selectedQIds }, status: { $ne: 'archived' } }).select('marks').lean();
+        const totalMarksSum = picked.reduce((sum, q) => sum + Number(q.marks || 0), 0);
+        const expectedTotal = Number(exam.totalMarks || 30);
+        if (totalMarksSum !== expectedTotal) {
+          const msg = `Cannot publish: Selected Question Bank marks (${totalMarksSum}) must equal ${expectedTotal} marks.`;
+          if (wantsJson(req)) {
+            return res.status(400).json({ success: false, message: msg, totalMarksSum });
+          }
+          req.flash('error', msg);
+          return safeRedirect(req, res, `/admin/examinations/${id}/edit`);
         }
-        req.flash('error', msg);
-        return safeRedirect(req, res, `/admin/practical-examinations/${id}/tasks`);
+      } else {
+        const tasks = await PracticalTask.find({ examinationId: exam._id }).lean();
+        const totalTaskMarks = tasks.reduce((sum, t) => sum + Number(t.maxMarks || 0), 0);
+        if (tasks.length === 0 || totalTaskMarks !== 30) {
+          const msg = 'Cannot publish: Select Question Bank questions totaling 30 marks first.';
+          if (wantsJson(req)) {
+            return res.status(400).json({ success: false, message: msg, totalTaskMarks });
+          }
+          req.flash('error', msg);
+          return safeRedirect(req, res, `/admin/examinations/${id}/edit`);
+        }
       }
     }
 
