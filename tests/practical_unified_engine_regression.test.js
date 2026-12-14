@@ -76,13 +76,14 @@ function makeRequest(port, { method = 'GET', path: reqPath, cookies = '', header
   const baseUrl = `http://127.0.0.1:${port}`;
   const ts = Date.now();
 
-  let admin, course, stuFail, stuPass, q1, q2, q3, pracExam, browser;
+  let admin, course, stuFail, stuPass, stuNoTheory, q1, q2, q3, pracExam, browser;
 
   try {
     admin = await User.create({ name: 'Unified Admin', email: `uni_adm_${ts}@example.com`, password: 'TestPass123!' });
     course = await Course.create({ title: `Unified Course ${ts}`, slug: `uni-c-${ts}`, passwordHash: '$2a$10$testhashfortestingonly1234567890123456789012', isActive: true });
     stuFail = await CertificateStudent.create({ fullName: 'Prac Fail Student', email: `uni_fail_${ts}@example.com`, courseId: course._id, certificateNumber: `MMC-UF-${ts}`, isActive: true });
     stuPass = await CertificateStudent.create({ fullName: 'Prac Pass Student', email: `uni_pass_${ts}@example.com`, courseId: course._id, certificateNumber: `MMC-UP-${ts}`, isActive: true });
+    stuNoTheory = await CertificateStudent.create({ fullName: 'No Theory Student', email: `uni_noth_${ts}@example.com`, courseId: course._id, certificateNumber: `MMC-UN-${ts}`, isActive: true });
 
     // 3 QuestionBank questions totaling 30 marks (10 + 10 + 10)
     q1 = await QuestionBank.create({
@@ -171,6 +172,26 @@ function makeRequest(port, { method = 'GET', path: reqPath, cookies = '', header
       });
       return ver.cookies;
     }
+
+    // Security check: direct /runner access without Theory pass must be rejected even if an attempt exists
+    const noTheoryCookies = await loginAndStart(stuNoTheory);
+    const orphanAtt = await ExamAttempt.create({
+      examinationId: pracExam._id,
+      studentId: stuNoTheory._id,
+      attemptNumber: 1,
+      status: 'in_progress',
+      startedAt: new Date(),
+      expiresAt: new Date(Date.now() + 60000),
+      questionSnapshot: [],
+    });
+    const directRunnerBlocked = await makeRequest(port, {
+      path: `/exams/${pracExam.slug}/runner`,
+      cookies: noTheoryCookies,
+    });
+    assert.strictEqual(directRunnerBlocked.statusCode, 302, 'Direct Practical runner access without Theory pass must redirect');
+    assert.strictEqual(directRunnerBlocked.headers.location, `/exams/${pracExam.slug}`);
+    await ExamAttempt.deleteOne({ _id: orphanAtt._id });
+    console.log('  ✔ Security Check Passed: Direct /runner access blocked when Theory is not passed.');
 
     // 4-9, 11. Candidate opens shared link, starts exam, answers only Q1 right (10/30 -> FAIL), refreshes, submits
     const failCookies = await loginAndStart(stuFail);
@@ -264,14 +285,15 @@ function makeRequest(port, { method = 'GET', path: reqPath, cookies = '', header
     await CourseAssessmentProgress.deleteMany({ studentId: { $in: [stuFail?._id, stuPass?._id].filter(Boolean) } });
     await ExamResponse.deleteMany({ studentId: { $in: [stuFail?._id, stuPass?._id].filter(Boolean) } });
     await ExamResult.deleteMany({ studentId: { $in: [stuFail?._id, stuPass?._id].filter(Boolean) } });
-    await ExamAttempt.deleteMany({ studentId: { $in: [stuFail?._id, stuPass?._id].filter(Boolean) } });
-    await EmailOTP.deleteMany({ email: { $in: [stuFail?.email, stuPass?.email].filter(Boolean) } });
+    await ExamAttempt.deleteMany({ studentId: { $in: [stuFail?._id, stuPass?._id, stuNoTheory?._id].filter(Boolean) } });
+    await EmailOTP.deleteMany({ email: { $in: [stuFail?.email, stuPass?.email, stuNoTheory?.email].filter(Boolean) } });
     if (pracExam) await Examination.deleteOne({ _id: pracExam._id });
     if (q1) await QuestionBank.deleteOne({ _id: q1._id });
     if (q2) await QuestionBank.deleteOne({ _id: q2._id });
     if (q3) await QuestionBank.deleteOne({ _id: q3._id });
     if (stuFail) await CertificateStudent.deleteOne({ _id: stuFail._id });
     if (stuPass) await CertificateStudent.deleteOne({ _id: stuPass._id });
+    if (stuNoTheory) await CertificateStudent.deleteOne({ _id: stuNoTheory._id });
     if (course) await Course.deleteOne({ _id: course._id });
     if (admin) await User.deleteOne({ _id: admin._id });
     server.close();

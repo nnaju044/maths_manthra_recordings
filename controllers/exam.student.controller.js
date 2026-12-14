@@ -831,6 +831,14 @@ exports.showRunner = async (req, res) => {
       return res.redirect('/exams');
     }
 
+    if ((exam.stage || 'theory') === 'practical') {
+      const stageCheck = await assessmentProgressService.checkStageEligibility(studentId, exam);
+      if (!stageCheck.eligible) {
+        req.flash('error', stageCheck.reason || 'You must pass the Theory Examination before accessing the Practical Examination.');
+        return res.redirect(`/exams/${exam.slug}`);
+      }
+    }
+
     const attempt = await ExamAttempt.findOne({
       examinationId: exam._id,
       studentId,
