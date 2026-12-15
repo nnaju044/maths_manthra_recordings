@@ -13,6 +13,7 @@ const CourseAssessmentProgress = require('../../models/CourseAssessmentProgress'
 const LiveExaminationSession = require('../../models/LiveExaminationSession');
 const assessmentProgressService = require('../../services/assessmentProgress.service');
 const practicalNotificationService = require('../../services/practicalNotification.service');
+const markSheetService = require('../../services/markSheet.service');
 
 function wantsJson(req) {
   return (
@@ -39,12 +40,17 @@ function safeRedirect(req, res, targetUrl) {
 exports.index = async (req, res, next) => {
   try {
     const {
-      tab = 'all',
+      tab = 'mark-sheet',
       search = '',
       examinationId = '',
       courseId = '',
       stage = '',
       result = '',
+      theoryStatus = '',
+      practicalStatus = '',
+      liveStatus = '',
+      overallStatus = '',
+      sortBy = 'name_asc',
       page = '1',
     } = req.query;
 
@@ -109,6 +115,56 @@ exports.index = async (req, res, next) => {
 
     const searchLower = String(search || '').trim().toLowerCase();
 
+    if (tab === 'mark-sheet') {
+      const markSheetData = await markSheetService.getMarkSheet({
+        search,
+        courseId,
+        theoryStatus,
+        practicalStatus,
+        liveStatus,
+        overallStatus,
+        sortBy,
+        page: currentPage,
+        limit,
+      });
+
+      if (wantsJson(req)) {
+        return res.json({
+          success: true,
+          summary,
+          tab,
+          markSheetRows: markSheetData.rows,
+          pagination: markSheetData.pagination,
+        });
+      }
+
+      return res.render('admin/examinations/results', {
+        title: 'Student Examination Mark Sheet — Admin',
+        layout: 'layouts/admin',
+        currentPage: 'exam-results',
+        summary,
+        tab,
+        markSheetRows: markSheetData.rows,
+        rows: [],
+        eligibleRows: [],
+        examinationsList,
+        coursesList,
+        filters: {
+          search,
+          examinationId,
+          courseId,
+          stage,
+          result,
+          theoryStatus,
+          practicalStatus,
+          liveStatus,
+          overallStatus,
+          sortBy,
+        },
+        pagination: markSheetData.pagination,
+      });
+    }
+
     if (tab === 'eligible') {
       let eligibleRows = allProgress.filter(
         (p) =>
@@ -148,11 +204,23 @@ exports.index = async (req, res, next) => {
         currentPage: 'exam-results',
         summary,
         tab,
+        markSheetRows: [],
         rows: [],
         eligibleRows: pagedEligible,
         examinationsList,
         coursesList,
-        filters: { search, examinationId, courseId, stage, result },
+        filters: {
+          search,
+          examinationId,
+          courseId,
+          stage,
+          result,
+          theoryStatus,
+          practicalStatus,
+          liveStatus,
+          overallStatus,
+          sortBy,
+        },
         pagination: { currentPage, totalPages, totalRows },
       });
     }
@@ -288,12 +356,59 @@ exports.index = async (req, res, next) => {
       currentPage: 'exam-results',
       summary,
       tab,
+      markSheetRows: [],
       rows: pagedRows,
       eligibleRows: [],
       examinationsList,
       coursesList,
-      filters: { search, examinationId, courseId, stage, result },
+      filters: {
+        search,
+        examinationId,
+        courseId,
+        stage,
+        result,
+        theoryStatus,
+        practicalStatus,
+        liveStatus,
+        overallStatus,
+        sortBy,
+      },
       pagination: { currentPage, totalPages, totalRows },
+    });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * GET /admin/exam-results/student/:studentId/course/:courseId
+ * Student-course comprehensive Mark Sheet detail page.
+ */
+exports.showStudentMarkSheetDetail = async (req, res, next) => {
+  try {
+    const { studentId, courseId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(studentId) || !mongoose.Types.ObjectId.isValid(courseId)) {
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: 'Invalid student or course ID.' });
+      req.flash('error', 'Invalid student or course identifier.');
+      return safeRedirect(req, res, '/admin/exam-results?tab=mark-sheet');
+    }
+
+    const detail = await markSheetService.getStudentCourseMarkSheetDetail(studentId, courseId);
+    if (!detail) {
+      if (wantsJson(req)) return res.status(404).json({ success: false, message: 'Student mark sheet record not found.' });
+      req.flash('error', 'Student mark sheet record not found.');
+      return safeRedirect(req, res, '/admin/exam-results?tab=mark-sheet');
+    }
+
+    if (wantsJson(req)) {
+      return res.json({ success: true, detail });
+    }
+
+    return res.render('admin/examinations/student-marksheet-detail', {
+      title: `${detail.studentName} — Mark Sheet Details`,
+      layout: 'layouts/admin',
+      currentPage: 'exam-results',
+      detail,
     });
   } catch (err) {
     return next(err);

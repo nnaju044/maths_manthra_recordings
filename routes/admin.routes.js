@@ -161,9 +161,11 @@ router.post('/practical-submissions/:attemptId/evaluate', practicalCtrl.evaluate
 // Stage 3: Live Examinations
 router.get('/live-examinations', liveCtrl.index);
 router.post('/live-examinations/schedule', liveCtrl.schedule);
+router.post('/live-examinations/evaluate', liveCtrl.evaluateMarkSheet);
 router.post('/live-examinations/:sessionId/update', liveCtrl.updateSchedule);
 router.post('/live-examinations/:sessionId/attendance', liveCtrl.markAttendance);
 router.post('/live-examinations/:sessionId/evaluate', liveCtrl.evaluate);
+router.post('/live-examinations/:sessionId/re-evaluate', liveCtrl.reEvaluate);
 
 // Stage 4: Certification & Progress Card Approvals
 router.get('/certifications', certificationCtrl.index);
@@ -172,6 +174,7 @@ router.post('/certifications/:progressId/progress-card', certificationCtrl.toggl
 
 // Exam Results & Passed Students Management
 router.get('/exam-results', examResultsCtrl.index);
+router.get('/exam-results/student/:studentId/course/:courseId', examResultsCtrl.showStudentMarkSheetDetail);
 router.get('/exam-results/:type/:id', examResultsCtrl.show);
 router.post('/exam-results/exam/:id/evaluate', examResultsCtrl.evaluate);
 router.post('/exam-results/exam/:id/re-evaluate', examResultsCtrl.reEvaluate);

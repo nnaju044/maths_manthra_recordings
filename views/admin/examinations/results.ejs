@@ -1,30 +1,33 @@
 <div class="container-fluid py-3">
-  <div class="d-flex justify-content-between align-items-center mb-3">
-    <h1 class="h4 mb-0">Exam Results & Passed Students</h1>
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+      <h1 class="h4 mb-0">Exam Results & Student Mark Sheet</h1>
+      <p class="text-muted small mb-0">Consolidated Theory (20), Practical (30) &amp; Live (50) assessment view using latest attempt marks.</p>
+    </div>
     <a href="/admin/certifications" class="btn btn-outline-primary btn-sm">Certification Approvals</a>
   </div>
 
   <!-- Summary Cards -->
   <div class="row g-3 mb-4">
-    <div class="col-md-3">
+    <div class="col-md-3 col-sm-6">
       <div class="card border-0 shadow-sm"><div class="card-body">
         <div class="text-muted small">Total Attempts</div>
         <div class="h4 mb-0"><%= summary.totalAttempts %></div>
       </div></div>
     </div>
-    <div class="col-md-3">
+    <div class="col-md-3 col-sm-6">
       <div class="card border-0 shadow-sm"><div class="card-body">
         <div class="text-muted small">Passed Students (Unique)</div>
         <div class="h4 text-success mb-0"><%= summary.passedStudents %></div>
       </div></div>
     </div>
-    <div class="col-md-3">
+    <div class="col-md-3 col-sm-6">
       <div class="card border-0 shadow-sm"><div class="card-body">
         <div class="text-muted small">Failed Students (Unique)</div>
         <div class="h4 text-danger mb-0"><%= summary.failedStudents %></div>
       </div></div>
     </div>
-    <div class="col-md-3">
+    <div class="col-md-3 col-sm-6">
       <div class="card border-0 shadow-sm"><div class="card-body">
         <div class="text-muted small">Certification Eligible</div>
         <div class="h4 text-primary mb-0"><%= summary.certificationEligible %></div>
@@ -33,8 +36,9 @@
   </div>
 
   <!-- Category Tabs -->
-  <ul class="nav nav-tabs mb-3">
+  <ul class="nav nav-tabs mb-3 flex-nowrap overflow-auto">
     <% const tabs = [
+      { key: 'mark-sheet', label: 'Student Mark Sheet' },
       { key: 'all', label: 'All Results' },
       { key: 'passed', label: 'Passed' },
       { key: 'failed', label: 'Failed' },
@@ -45,26 +49,90 @@
     ]; %>
     <% tabs.forEach((t) => { %>
       <li class="nav-item">
-        <a class="nav-link <%= tab === t.key ? 'active' : '' %>" href="/admin/exam-results?tab=<%= t.key %>"><%= t.label %></a>
+        <a class="nav-link text-nowrap <%= tab === t.key ? 'active fw-semibold' : '' %>" href="/admin/exam-results?tab=<%= t.key %>"><%= t.label %></a>
       </li>
     <% }) %>
   </ul>
 
   <!-- Search & Filters -->
-  <form method="GET" action="/admin/exam-results" class="row g-2 mb-3">
+  <form method="GET" action="/admin/exam-results" class="row g-2 mb-3" id="resultsFilterForm">
     <input type="hidden" name="tab" value="<%= tab %>">
     <div class="col-md-3">
-      <input type="text" name="search" class="form-control form-control-sm" placeholder="Search name or email..." value="<%= filters.search %>">
+      <input type="text" name="search" id="filterSearchInput" class="form-control form-control-sm" placeholder="Search name or email..." value="<%= filters.search || '' %>">
     </div>
     <div class="col-md-2">
-      <select name="courseId" class="form-select form-select-sm">
+      <select name="courseId" id="filterCourseSelect" class="form-select form-select-sm">
         <option value="">All Courses</option>
         <% coursesList.forEach((c) => { %>
           <option value="<%= c._id %>" <%= filters.courseId === String(c._id) ? 'selected' : '' %>><%= c.title %></option>
         <% }) %>
       </select>
     </div>
-    <% if (tab !== 'eligible') { %>
+
+    <% if (tab === 'mark-sheet') { %>
+      <div class="col-md-2">
+        <select name="theoryStatus" id="filterTheoryStatus" class="form-select form-select-sm">
+          <option value="">Theory: All</option>
+          <option value="passed" <%= filters.theoryStatus === 'passed' ? 'selected' : '' %>>Theory: Passed</option>
+          <option value="failed" <%= filters.theoryStatus === 'failed' ? 'selected' : '' %>>Theory: Failed</option>
+          <option value="pending" <%= filters.theoryStatus === 'pending' ? 'selected' : '' %>>Theory: Pending</option>
+          <option value="in_progress" <%= filters.theoryStatus === 'in_progress' ? 'selected' : '' %>>Theory: In Progress</option>
+          <option value="not_attempted" <%= filters.theoryStatus === 'not_attempted' ? 'selected' : '' %>>Theory: Not Attempted</option>
+        </select>
+      </div>
+      <div class="col-md-2">
+        <select name="practicalStatus" id="filterPracticalStatus" class="form-select form-select-sm">
+          <option value="">Practical: All</option>
+          <option value="passed" <%= filters.practicalStatus === 'passed' ? 'selected' : '' %>>Practical: Passed</option>
+          <option value="failed" <%= filters.practicalStatus === 'failed' ? 'selected' : '' %>>Practical: Failed</option>
+          <option value="pending" <%= filters.practicalStatus === 'pending' ? 'selected' : '' %>>Practical: Pending</option>
+          <option value="in_progress" <%= filters.practicalStatus === 'in_progress' ? 'selected' : '' %>>Practical: In Progress</option>
+          <option value="locked" <%= filters.practicalStatus === 'locked' ? 'selected' : '' %>>Practical: Locked</option>
+          <option value="not_attempted" <%= filters.practicalStatus === 'not_attempted' ? 'selected' : '' %>>Practical: Not Attempted</option>
+        </select>
+      </div>
+      <div class="col-md-2">
+        <select name="liveStatus" id="filterLiveStatus" class="form-select form-select-sm">
+          <option value="">Live: All</option>
+          <option value="passed" <%= filters.liveStatus === 'passed' ? 'selected' : '' %>>Live: Passed</option>
+          <option value="failed" <%= filters.liveStatus === 'failed' ? 'selected' : '' %>>Live: Failed</option>
+          <option value="attended" <%= filters.liveStatus === 'attended' ? 'selected' : '' %>>Live: Attended</option>
+          <option value="scheduled" <%= filters.liveStatus === 'scheduled' ? 'selected' : '' %>>Live: Scheduled</option>
+          <option value="pending" <%= filters.liveStatus === 'pending' ? 'selected' : '' %>>Live: Pending</option>
+          <option value="locked" <%= filters.liveStatus === 'locked' ? 'selected' : '' %>>Live: Locked</option>
+        </select>
+      </div>
+      <div class="col-md-2">
+        <select name="overallStatus" id="filterOverallStatus" class="form-select form-select-sm">
+          <option value="">Overall: All</option>
+          <option value="in_progress" <%= filters.overallStatus === 'in_progress' ? 'selected' : '' %>>In Progress (Any)</option>
+          <option value="completed" <%= filters.overallStatus === 'completed' ? 'selected' : '' %>>Completed</option>
+          <option value="failed" <%= filters.overallStatus === 'failed' ? 'selected' : '' %>>Failed (Any)</option>
+          <option value="Not Started" <%= filters.overallStatus === 'Not Started' ? 'selected' : '' %>>Not Started</option>
+          <option value="Theory In Progress" <%= filters.overallStatus === 'Theory In Progress' ? 'selected' : '' %>>Theory In Progress</option>
+          <option value="Theory Failed" <%= filters.overallStatus === 'Theory Failed' ? 'selected' : '' %>>Theory Failed</option>
+          <option value="Practical Locked" <%= filters.overallStatus === 'Practical Locked' ? 'selected' : '' %>>Practical Locked</option>
+          <option value="Practical In Progress" <%= filters.overallStatus === 'Practical In Progress' ? 'selected' : '' %>>Practical In Progress</option>
+          <option value="Practical Pending Evaluation" <%= filters.overallStatus === 'Practical Pending Evaluation' ? 'selected' : '' %>>Practical Pending Evaluation</option>
+          <option value="Practical Failed" <%= filters.overallStatus === 'Practical Failed' ? 'selected' : '' %>>Practical Failed</option>
+          <option value="Live Eligible" <%= filters.overallStatus === 'Live Eligible' ? 'selected' : '' %>>Live Eligible</option>
+          <option value="Live Scheduled" <%= filters.overallStatus === 'Live Scheduled' ? 'selected' : '' %>>Live Scheduled</option>
+          <option value="Live Pending Evaluation" <%= filters.overallStatus === 'Live Pending Evaluation' ? 'selected' : '' %>>Live Pending Evaluation</option>
+        </select>
+      </div>
+      <div class="col-md-2">
+        <select name="sortBy" id="filterSortBy" class="form-select form-select-sm">
+          <option value="name_asc" <%= filters.sortBy === 'name_asc' ? 'selected' : '' %>>Sort: Name (A–Z)</option>
+          <option value="name_desc" <%= filters.sortBy === 'name_desc' ? 'selected' : '' %>>Sort: Name (Z–A)</option>
+          <option value="total_desc" <%= filters.sortBy === 'total_desc' ? 'selected' : '' %>>Sort: Total (High–Low)</option>
+          <option value="total_asc" <%= filters.sortBy === 'total_asc' ? 'selected' : '' %>>Sort: Total (Low–High)</option>
+        </select>
+      </div>
+      <div class="col-md-2 d-flex gap-1">
+        <button type="submit" class="btn btn-primary btn-sm flex-grow-1" id="applyFiltersBtn">Filter</button>
+        <a href="/admin/exam-results?tab=mark-sheet" class="btn btn-outline-secondary btn-sm">Reset</a>
+      </div>
+    <% } else if (tab !== 'eligible') { %>
       <div class="col-md-2">
         <select name="examinationId" class="form-select form-select-sm">
           <option value="">All Examinations</option>
@@ -89,16 +157,132 @@
           <option value="pending" <%= filters.result === 'pending' ? 'selected' : '' %>>Pending</option>
         </select>
       </div>
+      <div class="col-md-1">
+        <button type="submit" class="btn btn-primary btn-sm w-100">Filter</button>
+      </div>
+    <% } else { %>
+      <div class="col-md-1">
+        <button type="submit" class="btn btn-primary btn-sm w-100">Filter</button>
+      </div>
     <% } %>
-    <div class="col-md-1">
-      <button type="submit" class="btn btn-primary btn-sm w-100">Filter</button>
-    </div>
   </form>
 
   <!-- Table -->
   <div class="card border-0 shadow-sm">
     <div class="table-responsive">
-      <% if (tab === 'eligible') { %>
+      <% if (tab === 'mark-sheet') { %>
+        <% const msRows = locals.markSheetRows || []; %>
+        <table class="table table-hover align-middle mb-0 small" id="studentMarkSheetTable">
+          <thead class="table-light text-nowrap">
+            <tr>
+              <th>Student</th>
+              <th>Email</th>
+              <th>Course</th>
+              <th>Theory (/20)</th>
+              <th>Theory Status</th>
+              <th>Practical (/30)</th>
+              <th>Practical Status</th>
+              <th>Live (/50)</th>
+              <th>Live Status</th>
+              <th>Total (/100)</th>
+              <th>Overall Status</th>
+              <th class="text-end">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            <% if (msRows.length === 0) { %>
+              <tr><td colspan="12" class="text-center text-muted py-4">No enrolled student records match your filters.</td></tr>
+            <% } else { %>
+              <% msRows.forEach((r) => { %>
+                <% const stageBadge = (state, isLocked) => {
+                  if (state === 'passed') return 'bg-success';
+                  if (state === 'failed') return 'bg-danger';
+                  if (state === 'pending' || state === 'attended') return 'bg-warning text-dark';
+                  if (state === 'in_progress' || state === 'scheduled') return 'bg-info text-dark';
+                  if (isLocked) return 'bg-secondary';
+                  return 'bg-light text-dark border';
+                }; %>
+                <tr data-student-id="<%= r.studentId %>" data-course-id="<%= r.courseId %>">
+                  <td class="fw-semibold text-nowrap">
+                    <div><%= r.studentName %></div>
+                    <% if (r.studentCode) { %><div class="text-muted fw-normal" style="font-size:11px;"><%= r.studentCode %></div><% } %>
+                  </td>
+                  <td><%= r.studentEmail %></td>
+                  <td><%= r.courseTitle %></td>
+                  <td class="text-nowrap">
+                    <div class="fw-semibold"><%= r.theory.marksDisplay %></div>
+                    <% if (r.theory.hasActiveInProgress && r.theory.inProgressAttempt && r.theory.state !== 'in_progress') { %>
+                      <div class="text-info-emphasis" style="font-size:11px;">Attempt #<%= r.theory.inProgressAttempt.attemptNumber %> In Progress</div>
+                    <% } %>
+                  </td>
+                  <td>
+                    <span class="badge <%= stageBadge(r.theory.state, false) %>"><%= r.theory.statusLabel %></span>
+                  </td>
+                  <td class="text-nowrap">
+                    <div class="fw-semibold"><%= r.practical.marksDisplay %></div>
+                    <% if (r.practical.hasActiveInProgress && r.practical.inProgressAttempt && r.practical.state !== 'in_progress') { %>
+                      <div class="text-info-emphasis" style="font-size:11px;">Attempt #<%= r.practical.inProgressAttempt.attemptNumber %> In Progress</div>
+                    <% } %>
+                  </td>
+                  <td>
+                    <span class="badge <%= stageBadge(r.practical.state, r.practical.isLocked) %>"><%= r.practical.statusLabel %></span>
+                  </td>
+                  <td class="text-nowrap fw-semibold"><%= r.live.marksDisplay %></td>
+                  <td>
+                    <span class="badge <%= stageBadge(r.live.state, r.live.state === 'locked') %>"><%= r.live.statusLabel %></span>
+                  </td>
+                  <td class="text-nowrap fw-bold">
+                    <% if (r.totalMarks !== null) { %>
+                      <span class="text-dark"><%= r.totalDisplay %></span>
+                    <% } else { %>
+                      <span class="text-muted fw-normal"><%= r.totalDisplay %></span>
+                    <% } %>
+                  </td>
+                  <td>
+                    <span class="badge <%= r.overallBadgeClass %>"><%= r.overallStatus %></span>
+                  </td>
+                  <td class="text-end text-nowrap">
+                    <a href="/admin/exam-results/student/<%= r.studentId %>/course/<%= r.courseId %>" class="btn btn-sm btn-outline-primary">View</a>
+                    <% if (r.live.canEvaluate && !r.live.canCorrect) { %>
+                      <button type="button"
+                        class="btn btn-sm btn-primary ms-1 js-open-live-eval"
+                        data-mode="evaluate"
+                        data-student-id="<%= r.studentId %>"
+                        data-student-name="<%= r.studentName %>"
+                        data-course-id="<%= r.courseId %>"
+                        data-course-title="<%= r.courseTitle %>"
+                        data-session-id="<%= r.live.session ? r.live.session._id : '' %>"
+                        data-scheduled-at="<%= r.live.scheduledAt ? new Date(r.live.scheduledAt).toISOString().slice(0, 16) : '' %>"
+                        data-attendance="<%= r.live.attendanceStatus === 'absent' ? 'absent' : 'present' %>"
+                        data-marks=""
+                        data-passing="<%= r.live.passingMarks || 25 %>"
+                        data-feedback="<%= r.live.feedback || '' %>">
+                        Evaluate Live
+                      </button>
+                    <% } else if (r.live.canCorrect && r.live.session) { %>
+                      <button type="button"
+                        class="btn btn-sm btn-outline-secondary ms-1 js-open-live-eval"
+                        data-mode="correct"
+                        data-student-id="<%= r.studentId %>"
+                        data-student-name="<%= r.studentName %>"
+                        data-course-id="<%= r.courseId %>"
+                        data-course-title="<%= r.courseTitle %>"
+                        data-session-id="<%= r.live.session._id %>"
+                        data-scheduled-at="<%= r.live.scheduledAt ? new Date(r.live.scheduledAt).toISOString().slice(0, 16) : '' %>"
+                        data-attendance="<%= r.live.attendanceStatus || 'present' %>"
+                        data-marks="<%= r.live.marks ?? 0 %>"
+                        data-passing="<%= r.live.passingMarks || 25 %>"
+                        data-feedback="<%= r.live.feedback || '' %>">
+                        Edit Live
+                      </button>
+                    <% } %>
+                  </td>
+                </tr>
+              <% }) %>
+            <% } %>
+          </tbody>
+        </table>
+      <% } else if (tab === 'eligible') { %>
         <table class="table table-hover align-middle mb-0">
           <thead class="table-light">
             <tr>
@@ -164,14 +348,164 @@
 
   <!-- Pagination -->
   <% if (pagination.totalPages > 1) { %>
+    <% const qParams = new URLSearchParams({
+      tab,
+      search: filters.search || '',
+      courseId: filters.courseId || '',
+      examinationId: filters.examinationId || '',
+      stage: filters.stage || '',
+      result: filters.result || '',
+      theoryStatus: filters.theoryStatus || '',
+      practicalStatus: filters.practicalStatus || '',
+      liveStatus: filters.liveStatus || '',
+      overallStatus: filters.overallStatus || '',
+      sortBy: filters.sortBy || 'name_asc',
+    }); %>
     <nav class="mt-3">
       <ul class="pagination pagination-sm">
-        <% for (let p = 1; p <= pagination.totalPages; p++) { %>
+        <% for (let p = 1; p <= pagination.totalPages; p++) { qParams.set('page', String(p)); %>
           <li class="page-item <%= p === pagination.currentPage ? 'active' : '' %>">
-            <a class="page-link" href="/admin/exam-results?tab=<%= tab %>&page=<%= p %>&search=<%= encodeURIComponent(filters.search) %>"><%= p %></a>
+            <a class="page-link" href="/admin/exam-results?<%= qParams.toString() %>"><%= p %></a>
           </li>
         <% } %>
       </ul>
     </nav>
   <% } %>
 </div>
+
+<!-- Live Examination Evaluation / Correction Modal -->
+<div class="modal fade" id="liveEvaluateModal" tabindex="-1" aria-labelledby="liveEvaluateModalLabel" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <form method="POST" action="/admin/live-examinations/evaluate" id="liveEvaluateForm">
+        <div class="modal-header">
+          <h5 class="modal-title" id="liveEvaluateModalLabel">Evaluate Live Examination</h5>
+          <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <input type="hidden" name="studentId" id="liveEvalStudentId">
+          <input type="hidden" name="courseId" id="liveEvalCourseId">
+          <input type="hidden" name="sessionId" id="liveEvalSessionId">
+          <input type="hidden" name="redirectTo" value="/admin/exam-results?tab=mark-sheet">
+
+          <div class="mb-2">
+            <label class="form-label small fw-semibold mb-1">Student</label>
+            <input type="text" class="form-control form-control-sm bg-light" id="liveEvalStudentName" readonly>
+          </div>
+          <div class="mb-2">
+            <label class="form-label small fw-semibold mb-1">Course</label>
+            <input type="text" class="form-control form-control-sm bg-light" id="liveEvalCourseTitle" readonly>
+          </div>
+          <div class="row g-2 mb-2">
+            <div class="col-md-6">
+              <label class="form-label small fw-semibold mb-1" for="liveEvalDate">Examination Date</label>
+              <input type="datetime-local" name="scheduledAt" id="liveEvalDate" class="form-control form-control-sm" required>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small fw-semibold mb-1" for="liveEvalAttendance">Attendance</label>
+              <select name="attendanceStatus" id="liveEvalAttendance" class="form-select form-select-sm" required>
+                <option value="present">Present</option>
+                <option value="absent">Absent</option>
+              </select>
+            </div>
+          </div>
+          <div class="row g-2 mb-2">
+            <div class="col-md-6">
+              <label class="form-label small fw-semibold mb-1" for="liveEvalMarks">Marks (0 – 50)</label>
+              <input type="number" name="marks" id="liveEvalMarks" class="form-control form-control-sm" min="0" max="50" step="0.5" required>
+            </div>
+            <div class="col-md-6">
+              <label class="form-label small fw-semibold mb-1" for="liveEvalPassing">Configured Passing Threshold</label>
+              <input type="text" id="liveEvalPassing" class="form-control form-control-sm bg-light" value="25 / 50" readonly>
+            </div>
+          </div>
+          <div class="mb-2">
+            <label class="form-label small fw-semibold mb-1" for="liveEvalFeedback">Feedback</label>
+            <textarea name="feedback" id="liveEvalFeedback" class="form-control form-control-sm" rows="2" placeholder="Examiner remarks..."></textarea>
+          </div>
+          <div class="mb-2 d-none" id="liveCorrectionReasonWrap">
+            <label class="form-label small fw-semibold mb-1" for="liveCorrectionReason">Correction Reason (Audit Trail)</label>
+            <input type="text" name="correctionReason" id="liveCorrectionReason" class="form-control form-control-sm" placeholder="Reason for authorized mark update">
+          </div>
+          <div class="bg-light rounded p-2 small text-muted">
+            <div><strong>Evaluated By:</strong> <%= currentUser?.name || 'Admin' %></div>
+            <div><strong>Evaluation Timestamp:</strong> <span id="liveEvalTimestampPreview">Recorded on save</span></div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-primary btn-sm" id="liveEvalSubmitBtn">Save Live Marks</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    const modalEl = document.getElementById('liveEvaluateModal');
+    const form = document.getElementById('liveEvaluateForm');
+    const titleEl = document.getElementById('liveEvaluateModalLabel');
+    const studentIdEl = document.getElementById('liveEvalStudentId');
+    const studentNameEl = document.getElementById('liveEvalStudentName');
+    const courseIdEl = document.getElementById('liveEvalCourseId');
+    const courseTitleEl = document.getElementById('liveEvalCourseTitle');
+    const sessionIdEl = document.getElementById('liveEvalSessionId');
+    const dateEl = document.getElementById('liveEvalDate');
+    const attendanceEl = document.getElementById('liveEvalAttendance');
+    const marksEl = document.getElementById('liveEvalMarks');
+    const passingEl = document.getElementById('liveEvalPassing');
+    const feedbackEl = document.getElementById('liveEvalFeedback');
+    const corrWrap = document.getElementById('liveCorrectionReasonWrap');
+    const corrInput = document.getElementById('liveCorrectionReason');
+
+    function syncAttendanceState() {
+      if (!attendanceEl || !marksEl) return;
+      if (attendanceEl.value === 'absent') {
+        marksEl.value = '0';
+        marksEl.readOnly = true;
+      } else {
+        marksEl.readOnly = false;
+      }
+    }
+
+    if (attendanceEl) {
+      attendanceEl.addEventListener('change', syncAttendanceState);
+    }
+
+    document.querySelectorAll('.js-open-live-eval').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        const mode = btn.getAttribute('data-mode') || 'evaluate';
+        const sessionId = btn.getAttribute('data-session-id') || '';
+        studentIdEl.value = btn.getAttribute('data-student-id') || '';
+        studentNameEl.value = btn.getAttribute('data-student-name') || '';
+        courseIdEl.value = btn.getAttribute('data-course-id') || '';
+        courseTitleEl.value = btn.getAttribute('data-course-title') || '';
+        sessionIdEl.value = sessionId;
+
+        const nowIsoLocal = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+        dateEl.value = btn.getAttribute('data-scheduled-at') || nowIsoLocal;
+        attendanceEl.value = btn.getAttribute('data-attendance') || 'present';
+        marksEl.value = btn.getAttribute('data-marks') || '';
+        passingEl.value = (btn.getAttribute('data-passing') || '25') + ' / 50';
+        feedbackEl.value = btn.getAttribute('data-feedback') || '';
+        corrInput.value = '';
+
+        if (mode === 'correct' && sessionId) {
+          titleEl.textContent = 'Authorized Live Marks Correction';
+          form.action = '/admin/live-examinations/' + sessionId + '/re-evaluate';
+          corrWrap.classList.remove('d-none');
+        } else {
+          titleEl.textContent = 'Evaluate Live Examination';
+          form.action = '/admin/live-examinations/evaluate';
+          corrWrap.classList.add('d-none');
+        }
+
+        syncAttendanceState();
+        if (window.bootstrap && modalEl) {
+          window.bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        }
+      });
+    });
+  })();
+</script>

@@ -59,11 +59,34 @@ const liveExaminationSessionSchema = new mongoose.Schema(
       ref: 'User',
       default: null,
     },
+    evaluatedAt: {
+      type: Date,
+      default: null,
+    },
     resultStatus: {
       type: String,
       enum: ['scheduled', 'cancelled', 'passed', 'failed'],
       default: 'scheduled',
     },
+    auditTrail: [
+      {
+        action: {
+          type: String,
+          enum: ['evaluated', 'corrected', 'attendance_updated'],
+          required: true,
+        },
+        previousMarks: { type: Number, default: null },
+        newMarks: { type: Number, default: null },
+        previousAttendance: { type: String, default: '' },
+        newAttendance: { type: String, default: '' },
+        previousResultStatus: { type: String, default: '' },
+        newResultStatus: { type: String, default: '' },
+        reason: { type: String, default: '', trim: true },
+        actorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+        actorName: { type: String, default: '', trim: true },
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
   },
   {
     timestamps: true,

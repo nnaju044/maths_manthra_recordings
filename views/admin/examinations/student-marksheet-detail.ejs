@@ -1,0 +1,290 @@
+<div class="container-fluid py-3">
+  <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+    <div>
+      <h1 class="h4 mb-0">Student Mark Sheet Details</h1>
+      <p class="text-muted small mb-0"><%= detail.studentName %> &bull; <%= detail.courseTitle %></p>
+    </div>
+    <div class="d-flex gap-2">
+      <a href="/admin/certifications" class="btn btn-outline-primary btn-sm">Certification Approvals</a>
+      <a href="/admin/exam-results?tab=mark-sheet" class="btn btn-outline-secondary btn-sm">Back to Student Mark Sheet</a>
+    </div>
+  </div>
+
+  <!-- Student & Overall Summary -->
+  <div class="row g-3 mb-4">
+    <div class="col-md-6">
+      <div class="card border-0 shadow-sm h-100"><div class="card-body">
+        <h6 class="text-muted text-uppercase small">Student Information</h6>
+        <p class="mb-1"><strong>Name:</strong> <%= detail.studentName %></p>
+        <p class="mb-1"><strong>Email:</strong> <%= detail.studentEmail || '-' %></p>
+        <% if (detail.studentCode) { %><p class="mb-1"><strong>Student ID:</strong> <%= detail.studentCode %></p><% } %>
+        <p class="mb-0"><strong>Course:</strong> <%= detail.courseTitle %></p>
+      </div></div>
+    </div>
+    <div class="col-md-6">
+      <div class="card border-0 shadow-sm h-100"><div class="card-body">
+        <h6 class="text-muted text-uppercase small">Consolidated Summary</h6>
+        <p class="mb-1">
+          <strong>Total Score:</strong>
+          <span class="fw-bold fs-5 ms-1"><%= detail.totalDisplay %></span>
+          <span class="text-muted small">(Theory 20 + Practical 30 + Live 50)</span>
+        </p>
+        <p class="mb-1">
+          <strong>Overall Status:</strong>
+          <span class="badge <%= detail.overallBadgeClass %> ms-1"><%= detail.overallStatus %></span>
+        </p>
+        <p class="mb-1">
+          <strong>Certification Eligible:</strong>
+          <span class="badge <%= detail.certificationEligible ? 'bg-success' : 'bg-secondary' %> ms-1"><%= detail.certificationEligible ? 'Yes (All 3 Passed)' : 'No' %></span>
+        </p>
+        <p class="mb-0 small text-muted">
+          <strong>Certificate:</strong> <%= detail.certificateApproved ? 'Approved' : 'Pending' %> |
+          <strong>Progress Card:</strong> <%= detail.progressCardApproved ? 'Approved' : 'Pending' %>
+        </p>
+      </div></div>
+    </div>
+  </div>
+
+  <!-- Stage 1: Theory -->
+  <div class="card border-0 shadow-sm mb-4" id="theoryStageCard">
+    <div class="card-header bg-white fw-semibold d-flex justify-content-between align-items-center">
+      <span>Stage 1: Theory Examination (Max 20 Marks — Latest Attempt)</span>
+      <span class="badge <%= detail.theory.state === 'passed' ? 'bg-success' : (detail.theory.state === 'failed' ? 'bg-danger' : 'bg-warning text-dark') %>">
+        <%= detail.theory.statusLabel %>
+      </span>
+    </div>
+    <div class="card-body">
+      <div class="row g-2 mb-3 small">
+        <div class="col-md-4"><strong>Latest Marks:</strong> <%= detail.theory.marksDisplay %></div>
+        <div class="col-md-4"><strong>Submission Time:</strong> <%= detail.theory.submittedAt ? new Date(detail.theory.submittedAt).toLocaleString() : '-' %></div>
+        <div class="col-md-4">
+          <% if (detail.theory.latestResult?._id) { %>
+            <a href="/admin/exam-results/exam/<%= detail.theory.latestResult._id %>" class="btn btn-sm btn-outline-primary">View Theory Result Sheet</a>
+          <% } %>
+        </div>
+      </div>
+
+      <h6 class="small text-muted text-uppercase mb-2">Previous Theory Attempts (<%= detail.theory.attempts.length %>)</h6>
+      <% if (detail.theory.hasActiveInProgress && detail.theory.inProgressAttempt && detail.theory.state !== 'in_progress') { %>
+        <div class="alert alert-info py-2 px-3 small mb-2">
+          Attempt #<%= detail.theory.inProgressAttempt.attemptNumber %> is currently <strong>In Progress</strong> (not yet submitted). Displayed marks reflect the latest submitted attempt (#<%= detail.theory.latestAttempt?.attemptNumber %>).
+        </div>
+      <% } %>
+      <% if (detail.theory.attempts.length === 0) { %>
+        <p class="text-muted small mb-0">No Theory examination attempts recorded.</p>
+      <% } else { %>
+        <div class="table-responsive">
+          <table class="table table-sm align-middle mb-0 small">
+            <thead class="table-light">
+              <tr><th>Attempt</th><th>Examination</th><th>Status</th><th>Marks</th><th>Submitted</th><th>Details</th></tr>
+            </thead>
+            <tbody>
+              <% detail.theory.attempts.forEach((a) => { %>
+                <% const isLatestSub = detail.theory.latestAttempt && String(a._id) === String(detail.theory.latestAttempt._id) && a.status !== 'in_progress'; %>
+                <tr class="<%= isLatestSub ? 'table-light fw-semibold' : '' %>">
+                  <td>
+                    #<%= a.attemptNumber %>
+                    <% if (isLatestSub) { %><span class="badge bg-primary-subtle text-primary-emphasis ms-1">Latest Submitted</span><% } %>
+                    <% if (a.status === 'in_progress') { %><span class="badge bg-info text-dark ms-1">In Progress</span><% } %>
+                  </td>
+                  <td><%= a.examinationTitle || 'Theory Examination' %></td>
+                  <td><%= a.result ? (a.result.resultStatus === 'pending_evaluation' ? 'Pending Evaluation' : (a.result.isPassed ? 'Passed' : 'Failed')) : a.status %></td>
+                  <td><%= a.result && a.result.resultStatus === 'finalized' ? `${a.result.obtainedMarks} / ${a.result.totalAvailableMarks}` : '-' %></td>
+                  <td><%= a.submittedAt ? new Date(a.submittedAt).toLocaleString() : '-' %></td>
+                  <td>
+                    <% if (a.result?._id) { %>
+                      <a href="/admin/exam-results/exam/<%= a.result._id %>" class="btn btn-xs btn-outline-secondary py-0 px-2">View</a>
+                    <% } %>
+                  </td>
+                </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      <% } %>
+    </div>
+  </div>
+
+  <!-- Stage 2: Practical -->
+  <div class="card border-0 shadow-sm mb-4" id="practicalStageCard">
+    <div class="card-header bg-white fw-semibold d-flex justify-content-between align-items-center">
+      <span>Stage 2: Practical Examination (Max 30 Marks — Latest Attempt)</span>
+      <span class="badge <%= detail.practical.state === 'passed' ? 'bg-success' : (detail.practical.state === 'failed' ? 'bg-danger' : 'bg-warning text-dark') %>">
+        <%= detail.practical.statusLabel %>
+      </span>
+    </div>
+    <div class="card-body">
+      <div class="row g-2 mb-3 small">
+        <div class="col-md-4"><strong>Latest Marks:</strong> <%= detail.practical.marksDisplay %></div>
+        <div class="col-md-4"><strong>Submission Time:</strong> <%= detail.practical.submittedAt ? new Date(detail.practical.submittedAt).toLocaleString() : '-' %></div>
+        <div class="col-md-4">
+          <% if (detail.practical.latestResult?._id) { %>
+            <a href="/admin/exam-results/exam/<%= detail.practical.latestResult._id %>" class="btn btn-sm btn-outline-primary">
+              <%= detail.practical.latestResult.resultStatus === 'pending_evaluation' ? 'Evaluate Practical Answers' : 'View Practical Result Sheet' %>
+            </a>
+          <% } %>
+        </div>
+      </div>
+      <% if (detail.practical.feedback) { %>
+        <div class="alert alert-light border small py-2 mb-3">
+          <strong>Practical Admin Feedback:</strong> <%= detail.practical.feedback %>
+        </div>
+      <% } %>
+
+      <h6 class="small text-muted text-uppercase mb-2">Previous Practical Attempts (<%= detail.practical.attempts.length %>)</h6>
+      <% if (detail.practical.hasActiveInProgress && detail.practical.inProgressAttempt && detail.practical.state !== 'in_progress') { %>
+        <div class="alert alert-info py-2 px-3 small mb-2">
+          Attempt #<%= detail.practical.inProgressAttempt.attemptNumber %> is currently <strong>In Progress</strong> (not yet submitted). Displayed marks reflect the latest submitted attempt (#<%= detail.practical.latestAttempt?.attemptNumber %>).
+        </div>
+      <% } %>
+      <% if (detail.practical.attempts.length === 0) { %>
+        <p class="text-muted small mb-0">No Practical examination attempts recorded.</p>
+      <% } else { %>
+        <div class="table-responsive">
+          <table class="table table-sm align-middle mb-0 small">
+            <thead class="table-light">
+              <tr><th>Attempt</th><th>Examination</th><th>Status</th><th>Marks</th><th>Submitted</th><th>Details</th></tr>
+            </thead>
+            <tbody>
+              <% detail.practical.attempts.forEach((a) => { %>
+                <% const isLatestSub = detail.practical.latestAttempt && String(a._id) === String(detail.practical.latestAttempt._id) && a.status !== 'in_progress'; %>
+                <tr class="<%= isLatestSub ? 'table-light fw-semibold' : '' %>">
+                  <td>
+                    #<%= a.attemptNumber %>
+                    <% if (isLatestSub) { %><span class="badge bg-primary-subtle text-primary-emphasis ms-1">Latest Submitted</span><% } %>
+                    <% if (a.status === 'in_progress') { %><span class="badge bg-info text-dark ms-1">In Progress</span><% } %>
+                  </td>
+                  <td><%= a.examinationTitle || 'Practical Examination' %></td>
+                  <td><%= a.result ? (a.result.resultStatus === 'pending_evaluation' ? 'Pending Evaluation' : (a.result.isPassed ? 'Passed' : 'Failed')) : a.status %></td>
+                  <td><%= a.result && a.result.resultStatus === 'finalized' ? `${a.result.obtainedMarks} / ${a.result.totalAvailableMarks}` : '-' %></td>
+                  <td><%= a.submittedAt ? new Date(a.submittedAt).toLocaleString() : '-' %></td>
+                  <td>
+                    <% if (a.result?._id) { %>
+                      <a href="/admin/exam-results/exam/<%= a.result._id %>" class="btn btn-xs btn-outline-secondary py-0 px-2">View</a>
+                    <% } %>
+                  </td>
+                </tr>
+              <% }) %>
+            </tbody>
+          </table>
+        </div>
+      <% } %>
+    </div>
+  </div>
+
+  <!-- Stage 3: Live Examination & Marks Entry -->
+  <div class="card border-0 shadow-sm mb-4" id="liveStageCard">
+    <div class="card-header bg-white fw-semibold d-flex justify-content-between align-items-center">
+      <span>Stage 3: Live Examination (Max 50 Marks)</span>
+      <span class="badge <%= detail.live.state === 'passed' ? 'bg-success' : (detail.live.state === 'failed' ? 'bg-danger' : 'bg-secondary') %>">
+        <%= detail.live.statusLabel %>
+      </span>
+    </div>
+    <div class="card-body">
+      <div class="row g-3 mb-3 small">
+        <div class="col-md-3"><strong>Examination Date:</strong> <%= detail.live.scheduledAt ? new Date(detail.live.scheduledAt).toLocaleString() : '-' %></div>
+        <div class="col-md-2"><strong>Attendance:</strong> <%= detail.live.attendanceStatus || '-' %></div>
+        <div class="col-md-2"><strong>Marks:</strong> <%= detail.live.marksDisplay %></div>
+        <div class="col-md-2"><strong>Passing Marks:</strong> <%= detail.live.passingMarks || 25 %> / 50</div>
+        <div class="col-md-3"><strong>Evaluated By:</strong> <%= detail.live.evaluatedBy?.name || '-' %></div>
+      </div>
+      <% if (detail.live.evaluatedAt) { %>
+        <p class="small text-muted mb-2"><strong>Evaluation Timestamp:</strong> <%= new Date(detail.live.evaluatedAt).toLocaleString() %></p>
+      <% } %>
+      <% if (detail.live.feedback) { %>
+        <div class="alert alert-light border small py-2 mb-3">
+          <strong>Live Feedback:</strong> <%= detail.live.feedback %>
+        </div>
+      <% } %>
+
+      <% if (detail.live.canEvaluate && !detail.live.canCorrect) { %>
+        <hr>
+        <h6 class="fw-semibold small text-uppercase mb-2">Enter Live Examination Marks</h6>
+        <form method="POST" action="/admin/live-examinations/evaluate" class="row g-2 align-items-end" id="detailLiveEvaluateForm">
+          <input type="hidden" name="studentId" value="<%= detail.studentId %>">
+          <input type="hidden" name="courseId" value="<%= detail.courseId %>">
+          <input type="hidden" name="sessionId" value="<%= detail.live.session ? detail.live.session._id : '' %>">
+          <input type="hidden" name="redirectTo" value="/admin/exam-results/student/<%= detail.studentId %>/course/<%= detail.courseId %>">
+
+          <div class="col-md-3">
+            <label class="form-label small mb-1">Examination Date</label>
+            <input type="datetime-local" name="scheduledAt" class="form-control form-control-sm"
+              value="<%= detail.live.scheduledAt ? new Date(detail.live.scheduledAt).toISOString().slice(0, 16) : '' %>" required>
+          </div>
+          <div class="col-md-2">
+            <label class="form-label small mb-1">Attendance</label>
+            <select name="attendanceStatus" id="detailLiveAttendance" class="form-select form-select-sm" required>
+              <option value="present" <%= detail.live.attendanceStatus !== 'absent' ? 'selected' : '' %>>Present</option>
+              <option value="absent" <%= detail.live.attendanceStatus === 'absent' ? 'selected' : '' %>>Absent</option>
+            </select>
+          </div>
+          <div class="col-md-2">
+            <label class="form-label small mb-1">Marks (0–50)</label>
+            <input type="number" name="marks" id="detailLiveMarks" class="form-control form-control-sm" min="0" max="50" step="0.5" required>
+          </div>
+          <div class="col-md-3">
+            <label class="form-label small mb-1">Feedback</label>
+            <input type="text" name="feedback" class="form-control form-control-sm" placeholder="Feedback">
+          </div>
+          <div class="col-md-2">
+            <button type="submit" class="btn btn-primary btn-sm w-100" id="detailLiveSubmitBtn">Save Marks</button>
+          </div>
+        </form>
+      <% } else if (detail.live.canCorrect && detail.live.session) { %>
+        <hr>
+        <h6 class="fw-semibold small text-uppercase mb-2">Authorized Live Marks Correction</h6>
+        <form method="POST" action="/admin/live-examinations/<%= detail.live.session._id %>/re-evaluate" class="row g-2 align-items-end" id="detailLiveCorrectForm">
+          <input type="hidden" name="redirectTo" value="/admin/exam-results/student/<%= detail.studentId %>/course/<%= detail.courseId %>">
+          <div class="col-md-2">
+            <label class="form-label small mb-1">Attendance</label>
+            <select name="attendanceStatus" class="form-select form-select-sm">
+              <option value="present" <%= detail.live.attendanceStatus === 'present' ? 'selected' : '' %>>Present</option>
+              <option value="absent" <%= detail.live.attendanceStatus === 'absent' ? 'selected' : '' %>>Absent</option>
+            </select>
+          </div>
+          <div class="col-md-2">
+            <label class="form-label small mb-1">Marks (0–50)</label>
+            <input type="number" name="marks" class="form-control form-control-sm" min="0" max="50" step="0.5" value="<%= detail.live.marks ?? 0 %>" required>
+          </div>
+          <div class="col-md-3">
+            <label class="form-label small mb-1">Feedback</label>
+            <input type="text" name="feedback" class="form-control form-control-sm" value="<%= detail.live.feedback || '' %>">
+          </div>
+          <div class="col-md-3">
+            <label class="form-label small mb-1">Correction Reason</label>
+            <input type="text" name="correctionReason" class="form-control form-control-sm" placeholder="Audit reason">
+          </div>
+          <div class="col-md-2">
+            <button type="submit" class="btn btn-outline-primary btn-sm w-100" id="detailLiveCorrectBtn">Update Marks</button>
+          </div>
+        </form>
+      <% } %>
+
+      <% if (detail.live.session && Array.isArray(detail.live.session.auditTrail) && detail.live.session.auditTrail.length > 0) { %>
+        <div class="mt-3">
+          <h6 class="small text-muted text-uppercase mb-2">Live Evaluation Audit Trail</h6>
+          <div class="table-responsive">
+            <table class="table table-sm small mb-0">
+              <thead class="table-light">
+                <tr><th>When</th><th>Action</th><th>Marks</th><th>Attendance</th><th>Outcome</th><th>By</th><th>Reason</th></tr>
+              </thead>
+              <tbody>
+                <% detail.live.session.auditTrail.slice().reverse().forEach((entry) => { %>
+                  <tr>
+                    <td><%= new Date(entry.timestamp).toLocaleString() %></td>
+                    <td><%= entry.action %></td>
+                    <td><%= entry.previousMarks ?? '-' %> &rarr; <%= entry.newMarks ?? '-' %></td>
+                    <td><%= entry.previousAttendance || '-' %> &rarr; <%= entry.newAttendance || '-' %></td>
+                    <td><%= entry.previousResultStatus || '-' %> &rarr; <%= entry.newResultStatus || '-' %></td>
+                    <td><%= entry.actorName || 'Admin' %></td>
+                    <td><%= entry.reason || '-' %></td>
+                  </tr>
+                <% }) %>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      <% } %>
+    </div>
+  </div>
+</div>
