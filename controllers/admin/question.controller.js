@@ -166,6 +166,16 @@ exports.store = async (req, res, next) => {
       return safeRedirect(req, res, '/admin/questions/create', next);
     }
 
+    const normalizedCat = QuestionBank.normalizeQuestionCategory(category);
+    if (normalizedCat === 'Practical' && questionType !== 'descriptive') {
+      const msg = 'Practical category questions must use the Descriptive Answer question type.';
+      if (req.xhr || req.headers.accept?.includes('application/json')) {
+        return res.status(400).json({ success: false, message: msg });
+      }
+      req.flash('error', msg);
+      return safeRedirect(req, res, '/admin/questions/create', next);
+    }
+
     let parsedOptions = [];
     let correctAnswers = [];
     let acceptedAnswers = [];
@@ -322,6 +332,15 @@ exports.update = async (req, res, next) => {
 
     question.questionText = (questionText || question.questionText).trim();
     question.category = QuestionBank.normalizeQuestionCategory(category || question.category);
+    const currentType = questionType || question.questionType;
+    if (question.category === 'Practical' && currentType !== 'descriptive') {
+      const msg = 'Practical category questions must use the Descriptive Answer question type.';
+      if (req.xhr || req.headers.accept?.includes('application/json')) {
+        return res.status(400).json({ success: false, message: msg });
+      }
+      req.flash('error', msg);
+      return safeRedirect(req, res, `/admin/questions/${question._id}/edit`, next);
+    }
     question.topic = (topic !== undefined ? topic : question.topic).trim();
     question.difficulty = difficulty || question.difficulty;
     question.marks = Math.max(0.25, parseFloat(marks) || question.marks);
@@ -330,7 +349,6 @@ exports.update = async (req, res, next) => {
     if (status) question.status = status;
 
     // Update options & correct answers if questionType is retained or modified
-    const currentType = questionType || question.questionType;
     question.questionType = currentType;
 
     // Update negative marks: for manual grading types, negative marks are not applicable (0)

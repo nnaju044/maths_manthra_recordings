@@ -1,6 +1,10 @@
 /**
  * tests/phase2_practical_builder_regression.test.js
- * Isolated regression + Playwright visual verification for Phase 2 Practical Examination Builder.
+ * Regression + Playwright verification for Practical Examination Builder:
+ * 1. New Practical exams are created through the unified Question Bank builder (/admin/practical-examinations/create -> POST /admin/examinations).
+ * 2. 30-mark validation and one-published-practical-per-course rule (409 conflict; unpublish allows second exam while preserving active attempts).
+ * 3. Theory-failed students remain blocked; Theory-passed students run Practical in Playwright with snapshot protection.
+ * 4. Historical legacy Practical submissions remain viewable and evaluable (/admin/practical-submissions, /admin/practical-submissions/:attemptId, /admin/exam-results/exam/:id).
  */
 const assert = require('assert');
 const fs = require('fs');
@@ -21,11 +25,14 @@ const connectDB = require('../config/db');
 const User = require('../models/User');
 const Course = require('../models/Course');
 const CertificateStudent = require('../models/CertificateStudent');
+const QuestionBank = require('../models/QuestionBank');
 const Examination = require('../models/Examination');
 const PracticalTask = require('../models/PracticalTask');
 const ExamAttempt = require('../models/ExamAttempt');
+const ExamResponse = require('../models/ExamResponse');
 const ExamResult = require('../models/ExamResult');
 const CourseAssessmentProgress = require('../models/CourseAssessmentProgress');
+const EmailOTP = require('../models/EmailOTP');
 
 const ARTIFACT_DIR = process.env.SCREENSHOT_DIR || '';
 
@@ -51,6 +58,7 @@ function makeRequest(port, { method = 'GET', path: reqPath, cookies = '', header
           const setCookies = (res.headers['set-cookie'] || []).map((c) => c.split(';')[0]).join('; ');
           resolve({
             statusCode: res.statusCode,
+            headers: res.headers,
             body: Buffer.concat(chunks).toString('utf8'),
             cookies: setCookies || cookies,
           });
@@ -65,10 +73,12 @@ function makeRequest(port, { method = 'GET', path: reqPath, cookies = '', header
 
 (async () => {
   console.log('\n=============================================================');
-  console.log('🧪 RUNNING PRACTICAL BUILDER & RUNNER REGRESSION TESTS');
+  console.log('🧪 RUNNING PRACTICAL BUILDER & COMPATIBILITY REGRESSION TESTS');
   console.log('=============================================================\n');
 
   await connectDB();
+  assert.strictEqual(mongoose.connection.name, 'maths_mantras_test_isolated');
+
   const server = await new Promise((r) => {
     const s = app.listen(0, '127.0.0.1', () => r(s));
   });
@@ -76,15 +86,70 @@ function makeRequest(port, { method = 'GET', path: reqPath, cookies = '', header
   const ts = Date.now();
   const baseUrl = `http://127.0.0.1:${port}`;
 
-  let admin, course, stuPass, stuFail, pracExam, pracExam2, theoryExam, browser;
+  let admin, course, stuPass, stuFail, stuLegacy;
+  let pracQ10, pracQ20, theoryQ, browser;
+  const createdExamIds = [];
+  const createdTaskIds = [];
+  const createdAttemptIds = [];
 
   try {
-    admin = await User.create({ name: 'Prac Builder Admin', email: `pb_adm_${ts}@example.com`, password: 'TestPass123!' });
-    course = await Course.create({ title: `PB Course ${ts}`, slug: `pb-c-${ts}`, passwordHash: '$2a$10$testhashfortestingonly1234567890123456789012' });
-    stuPass = await CertificateStudent.create({ fullName: 'PB Pass Student', email: `pb_pass_${ts}@example.com`, courseId: course._id, certificateNumber: `MMC-PBP-${ts}`, isActive: true });
-    stuFail = await CertificateStudent.create({ fullName: 'PB Fail Student', email: `pb_fail_${ts}@example.com`, courseId: course._id, certificateNumber: `MMC-PBF-${ts}`, isActive: true });
+    admin = await User.create({
+      name: 'Prac Builder Admin',
+      email: `pb_adm_${ts}@example.com`,
+      password: 'TestPass123!',
+    });
+    course = await Course.create({
+      title: `PB Course ${ts}`,
+      slug: `pb-c-${ts}`,
+      passwordHash: '$2a$10$testhashfortestingonly1234567890123456789012',
+    });
+    stuPass = await CertificateStudent.create({
+      fullName: 'PB Pass Student',
+      email: `pb_pass_${ts}@example.com`,
+      courseId: course._id,
+      certificateNumber: `MMC-PBP-${ts}`,
+      isActive: true,
+    });
+    stuFail = await CertificateStudent.create({
+      fullName: 'PB Fail Student',
+      email: `pb_fail_${ts}@example.com`,
+      courseId: course._id,
+      certificateNumber: `MMC-PBF-${ts}`,
+      isActive: true,
+    });
+    stuLegacy = await CertificateStudent.create({
+      fullName: 'PB Legacy Student',
+      email: `pb_leg_${ts}@example.com`,
+      courseId: course._id,
+      certificateNumber: `MMC-PBL-${ts}`,
+      isActive: true,
+    });
 
-    theoryExam = await Examination.create({ title: `PB Theory ${ts}`, slug: `pb-th-${ts}`, category: 'Theory', courseId: course._id, stage: 'theory', durationMinutes: 30, totalMarks: 20, passingMarks: 15, status: 'published' });
+    theoryQ = await QuestionBank.create({
+      questionText: `PB Theory Q ${ts}`,
+      category: 'Theory',
+      questionType: 'single_choice',
+      options: [{ optionId: 'a', text: 'Yes' }, { optionId: 'b', text: 'No' }],
+      correctAnswers: ['a'],
+      marks: 20,
+      status: 'active',
+    });
+    pracQ10 = await QuestionBank.create({
+      questionText: `PB Practical Task 1 ${ts}`,
+      category: 'Practical',
+      questionType: 'descriptive',
+      marks: 10,
+      markingGuideline: 'Step 1 criteria',
+      status: 'active',
+    });
+    pracQ20 = await QuestionBank.create({
+      questionText: `PB Practical Task 2 ${ts}`,
+      category: 'Practical',
+      questionType: 'descriptive',
+      marks: 20,
+      markingGuideline: 'Step 2 criteria',
+      status: 'active',
+    });
 
     await CourseAssessmentProgress.create({
       studentId: stuPass._id,
@@ -111,97 +176,12 @@ function makeRequest(port, { method = 'GET', path: reqPath, cookies = '', header
     });
     const adminCookies = loginRes.cookies;
 
-    // 1. Admin creates practical examination
-    const createRes = await makeRequest(port, {
-      method: 'POST',
-      path: '/admin/practical-examinations',
-      cookies: adminCookies,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        title: `Practical Exam ${ts}`,
-        courseId: course._id,
-        submissionEmail: 'practical@mathsmanthra.in',
-        durationMinutes: 65,
-        passingMarks: 18,
-        practicalInstructions: 'Submit clean PDF solutions by email.',
-      }),
-    });
-    assert.strictEqual(createRes.statusCode, 201);
-    pracExam = JSON.parse(createRes.body).exam;
-    assert.strictEqual(pracExam.stage, 'practical');
-    assert.strictEqual(pracExam.totalMarks, 30);
-    assert.strictEqual(pracExam.durationMinutes, 65);
-    console.log('  ✔ Test 1 Passed: Practical examination created.');
+    // 1. Unauthenticated access redirects once to /auth/login
+    const unauthResp = await makeRequest(port, { path: '/admin/practical-examinations/create' });
+    assert.ok([302, 303].includes(unauthResp.statusCode), 'Unauthenticated request must redirect cleanly');
 
-    // 2 & 3. Add 2 tasks (20 marks) -> publish must fail; add 3rd task (10 marks) -> publish succeeds
-    const t1Res = await makeRequest(port, {
-      method: 'POST',
-      path: `/admin/practical-examinations/${pracExam._id}/tasks`,
-      cookies: adminCookies,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: 'Task Alpha', description: 'First part', instructions: 'Show steps', maxMarks: 10 }),
-    });
-    const t2Res = await makeRequest(port, {
-      method: 'POST',
-      path: `/admin/practical-examinations/${pracExam._id}/tasks`,
-      cookies: adminCookies,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: 'Task Beta', description: 'Second part', instructions: 'Verify proof', maxMarks: 10 }),
-    });
-    const t1 = JSON.parse(t1Res.body).task;
-    const t2 = JSON.parse(t2Res.body).task;
-
-    const failPub = await makeRequest(port, {
-      method: 'POST',
-      path: `/admin/practical-examinations/${pracExam._id}/publish`,
-      cookies: adminCookies,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'published' }),
-    });
-    assert.strictEqual(failPub.statusCode, 400, 'Publishing with 20/30 marks must fail');
-
-    const t3Res = await makeRequest(port, {
-      method: 'POST',
-      path: `/admin/practical-examinations/${pracExam._id}/tasks`,
-      cookies: adminCookies,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: 'Task Gamma', description: 'Third part', instructions: 'Analyze graph', maxMarks: 10 }),
-    });
-    const t3 = JSON.parse(t3Res.body).task;
-
-    // 4. Edit & Reorder tasks
-    await makeRequest(port, {
-      method: 'POST',
-      path: `/admin/practical-examinations/${pracExam._id}/tasks/${t3._id}/update`,
-      cookies: adminCookies,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: 'Task Gamma Edited', maxMarks: 10 }),
-    });
-    const reorderRes = await makeRequest(port, {
-      method: 'POST',
-      path: `/admin/practical-examinations/${pracExam._id}/tasks/reorder`,
-      cookies: adminCookies,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ orderedTaskIds: [t3._id, t1._id, t2._id] }),
-    });
-    const reordered = JSON.parse(reorderRes.body).tasks;
-    assert.strictEqual(reordered[0].title, 'Task Gamma Edited');
-
-    // 5. Publish with 30 marks succeeds
-    const okPub = await makeRequest(port, {
-      method: 'POST',
-      path: `/admin/practical-examinations/${pracExam._id}/publish`,
-      cookies: adminCookies,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'published' }),
-    });
-    assert.strictEqual(okPub.statusCode, 200);
-    console.log('  ✔ Tests 2-5 Passed: 30-mark validation, task edit/reorder, and publish verified.');
-
-    // 6-10. Playwright browser verification + screenshots
+    // 2. Playwright UI: Verify /admin/practical-examinations/create renders unified Question Bank builder & creates exam
     browser = await chromium.launch({ headless: true });
-
-    // Admin context
     const adminCtx = await browser.newContext();
     const adminPage = await adminCtx.newPage();
     await adminPage.goto(`${baseUrl}/auth/login`);
@@ -212,46 +192,96 @@ function makeRequest(port, { method = 'GET', path: reqPath, cookies = '', header
       adminPage.click('button[type="submit"]'),
     ]);
 
-    await adminPage.goto(`${baseUrl}/admin/practical-examinations`);
-    assert.ok((await adminPage.textContent('body')).includes(`Practical Exam ${ts}`));
-    if (ARTIFACT_DIR) await adminPage.screenshot({ path: path.join(ARTIFACT_DIR, 'practical_admin_list.png'), fullPage: true });
-
-    await adminPage.goto(`${baseUrl}/admin/practical-examinations/create`);
-    assert.ok((await adminPage.textContent('body')).includes('Create Practical Examination'));
+    await adminPage.goto(`${baseUrl}/admin/practical-examinations/create`, { waitUntil: 'networkidle' });
+    const createBody = await adminPage.textContent('body');
+    assert.ok(createBody.includes('Create Practical Examination'), 'Create Practical page loads');
+    assert.strictEqual(await adminPage.locator('input[name="submissionEmail"]').count(), 0, 'Legacy submissionEmail builder form must no longer be used for new exams');
+    assert.strictEqual(await adminPage.locator('form[action="/admin/examinations"]').count(), 1, 'Unified form posts to /admin/examinations');
+    assert.ok(await adminPage.locator(`#q_${pracQ10._id}`).isVisible(), 'Practical Q10 visible in unified builder');
+    assert.ok(await adminPage.locator(`#q_${pracQ20._id}`).isVisible(), 'Practical Q20 visible in unified builder');
+    assert.ok(!(await adminPage.locator(`#q_${theoryQ._id}`).isVisible()), 'Theory question must be hidden in Practical builder');
     if (ARTIFACT_DIR) await adminPage.screenshot({ path: path.join(ARTIFACT_DIR, 'practical_admin_create.png'), fullPage: true });
 
-    // Verify unauthenticated request redirects once to /auth/login (no loop)
-    const unauthResp = await makeRequest(port, { path: `/admin/practical-examinations/${pracExam._id}/tasks` });
-    assert.ok([302, 303].includes(unauthResp.statusCode), 'Unauthenticated request must redirect to /auth/login');
+    const pracTitle1 = `Browser Unified Prac ${ts}`;
+    await adminPage.fill('input[name="title"]', pracTitle1);
+    await adminPage.selectOption('select[name="courseId"]', String(course._id));
+    await adminPage.fill('input[name="passingMarks"]', '18');
+    await adminPage.check(`input.js-question-checkbox[value="${pracQ10._id}"]`);
+    await adminPage.check(`input.js-question-checkbox[value="${pracQ20._id}"]`);
 
-    // Verify browser HTML Create Exam flow -> 303 -> Task Builder -> Add Task -> Reload (no ERR_TOO_MANY_REDIRECTS)
-    await adminPage.fill('input[name="title"]', `Browser Prac ${ts}`);
-    await adminPage.fill('input[name="submissionEmail"]', 'practical@mathsmanthra.in');
-    const [postResp] = await Promise.all([
-      adminPage.waitForResponse((r) => r.url().endsWith('/admin/practical-examinations') && r.request().method() === 'POST'),
+    await Promise.all([
+      adminPage.waitForNavigation({ waitUntil: 'networkidle' }),
       adminPage.click('button[type="submit"]'),
     ]);
-    assert.strictEqual(postResp.status(), 303, 'Create Exam POST must respond with HTTP 303 See Other');
-    await adminPage.waitForURL(/\/admin\/practical-examinations\/[0-9a-f]{24}\/tasks/);
-    const browserCreatedUrl = adminPage.url();
-    const browserCreatedId = browserCreatedUrl.match(/\/practical-examinations\/([0-9a-f]{24})\/tasks/)[1];
-    await adminPage.fill('input[name="title"]', 'Browser Added Task');
-    await adminPage.fill('input[name="maxMarks"]', '30');
-    await Promise.all([
-      adminPage.waitForNavigation(),
-      adminPage.click('button:has-text("Add Task")'),
-    ]);
-    await adminPage.reload();
-    assert.ok((await adminPage.textContent('body')).includes('Browser Added Task'), 'Task builder reload must work without redirect loop');
-    await PracticalTask.deleteMany({ examinationId: browserCreatedId });
-    await Examination.deleteOne({ _id: browserCreatedId });
 
-    await adminPage.goto(`${baseUrl}/admin/practical-examinations/${pracExam._id}/tasks`);
-    assert.ok((await adminPage.textContent('body')).includes('Task Gamma Edited'));
-    if (ARTIFACT_DIR) await adminPage.screenshot({ path: path.join(ARTIFACT_DIR, 'practical_task_builder.png'), fullPage: true });
-    await adminCtx.close();
+    const pracExam = await Examination.findOne({ title: pracTitle1 });
+    assert.ok(pracExam, 'Unified Practical exam must be persisted');
+    createdExamIds.push(pracExam._id);
+    assert.strictEqual(pracExam.stage, 'practical');
+    assert.strictEqual(pracExam.totalMarks, 30);
+    assert.strictEqual(pracExam.durationMinutes, 65);
+    assert.strictEqual(pracExam.passingMarks, 18);
+    assert.strictEqual(pracExam.selectedQuestions.length, 2);
+    assert.strictEqual(pracExam.status, 'draft');
+    console.log('  ✔ Tests 1-2 Passed: Unified Question Bank builder creates Practical exam from /admin/practical-examinations/create.');
 
-    // Helper for student OTP login
+    // Verify /admin/practical-examinations lists the new Practical exam with question marks and edit link -> /admin/examinations/:id/edit
+    await adminPage.goto(`${baseUrl}/admin/practical-examinations`, { waitUntil: 'networkidle' });
+    const listHtml = await adminPage.content();
+    assert.ok(listHtml.includes(pracTitle1));
+    assert.ok(listHtml.includes(`/admin/examinations/${pracExam._id}/edit`), 'Edit action points to unified editor');
+    if (ARTIFACT_DIR) await adminPage.screenshot({ path: path.join(ARTIFACT_DIR, 'practical_admin_list.png'), fullPage: true });
+
+    // 3. 30-mark validation & one-published-practical-per-course rule
+    const badMarkDraft = await Examination.create({
+      title: `BadMarks Prac ${ts}`,
+      slug: `badmarks-prac-${ts}`,
+      category: 'Practical',
+      courseId: course._id,
+      stage: 'practical',
+      durationMinutes: 65,
+      totalMarks: 30,
+      passingMarks: 18,
+      status: 'draft',
+      questionSelectionMode: 'manual',
+      selectedQuestions: [pracQ10._id], // only 10 marks (< 30)
+    });
+    createdExamIds.push(badMarkDraft._id);
+
+    const failPub = await makeRequest(port, {
+      method: 'POST',
+      path: `/admin/practical-examinations/${badMarkDraft._id}/publish`,
+      cookies: adminCookies,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'published' }),
+    });
+    assert.strictEqual(failPub.statusCode, 400, 'Publishing Practical exam whose Question Bank marks != 30 must fail');
+
+    // Publish valid 30-mark pracExam
+    const okPub1 = await makeRequest(port, {
+      method: 'POST',
+      path: `/admin/practical-examinations/${pracExam._id}/publish`,
+      cookies: adminCookies,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'published' }),
+    });
+    assert.strictEqual(okPub1.statusCode, 200, 'Publishing valid 30-mark Practical exam must succeed');
+
+    // Update badMarkDraft to 30 marks, then confirm conflict (409) while pracExam is already published
+    badMarkDraft.selectedQuestions = [pracQ10._id, pracQ20._id];
+    await badMarkDraft.save();
+    const conflictPub = await makeRequest(port, {
+      method: 'POST',
+      path: `/admin/practical-examinations/${badMarkDraft._id}/publish`,
+      cookies: adminCookies,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: 'published' }),
+    });
+    assert.strictEqual(conflictPub.statusCode, 409, 'Publishing a second Practical exam in the same course must return 409');
+    assert.ok(JSON.parse(conflictPub.body).message.includes(pracExam.title));
+    console.log('  ✔ Test 3 Passed: 30-mark publish gate & one-published-practical-per-course rule verified.');
+
+    // 4. Student eligibility & snapshot isolation
     async function loginStudent(stu) {
       await makeRequest(port, {
         method: 'POST',
@@ -259,7 +289,6 @@ function makeRequest(port, { method = 'GET', path: reqPath, cookies = '', header
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: stu.email, slug: pracExam.slug }),
       });
-      const EmailOTP = require('../models/EmailOTP');
       const otpDoc = await EmailOTP.findOne({ email: stu.email }).sort({ createdAt: -1 });
       const verRes = await makeRequest(port, {
         method: 'POST',
@@ -270,89 +299,37 @@ function makeRequest(port, { method = 'GET', path: reqPath, cookies = '', header
       return verRes.cookies;
     }
 
-    // Theory-failed student blocked
     const failCookies = await loginStudent(stuFail);
     const failStart = await makeRequest(port, { method: 'POST', path: `/exams/${pracExam._id}/start`, cookies: failCookies });
-    assert.strictEqual(failStart.statusCode, 403);
+    assert.strictEqual(failStart.statusCode, 403, 'Theory-failed student blocked from Practical');
 
-    // Theory-passed student sees Practical unlocked on existing /exams portal link, starts & sees all 3 tasks in Playwright
     const passCookies = await loginStudent(stuPass);
     const portalRes = await makeRequest(port, { method: 'GET', path: '/exams', cookies: passCookies, headers: { Accept: 'text/html' } });
     assert.strictEqual(portalRes.statusCode, 200);
-    assert.ok(portalRes.body.includes(pracExam.slug), 'Existing /exams portal must display Practical exam after Theory pass');
+    assert.ok(portalRes.body.includes(pracExam.slug), 'Portal displays Practical exam for Theory-passed student');
 
-    await makeRequest(port, { method: 'POST', path: `/exams/${pracExam._id}/start`, cookies: passCookies });
-    const attempt = await ExamAttempt.findOne({ examinationId: pracExam._id, studentId: stuPass._id });
-    assert.ok(attempt);
+    const startPass = await makeRequest(port, { method: 'POST', path: `/exams/${pracExam._id}/start`, cookies: passCookies });
+    assert.strictEqual(startPass.statusCode, 200);
+    assert.strictEqual(JSON.parse(startPass.body).redirectUrl, `/exams/${pracExam.slug}/runner`);
+    const activeAttempt = await ExamAttempt.findOne({ examinationId: pracExam._id, studentId: stuPass._id });
+    assert.ok(activeAttempt);
+    createdAttemptIds.push(activeAttempt._id);
 
-    // Edit & delete tasks AFTER attempt started: active attempt snapshot must remain protected!
-    await makeRequest(port, {
-      method: 'POST',
-      path: `/admin/practical-examinations/${pracExam._id}/tasks/${t3._id}/update`,
-      cookies: adminCookies,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: 'SHOULD NOT MUTATE ACTIVE ATTEMPT', maxMarks: 10 }),
-    });
-    await makeRequest(port, {
-      method: 'POST',
-      path: `/admin/practical-examinations/${pracExam._id}/tasks/${t2._id}/delete`,
-      cookies: adminCookies,
-      headers: { 'Content-Type': 'application/json' },
-    });
+    // Mutate underlying QuestionBank text AFTER attempt started -> snapshot remains isolated
+    const origQText = pracQ10.questionText;
+    await QuestionBank.updateOne({ _id: pracQ10._id }, { $set: { questionText: 'MUTATED QUESTION TEXT AFTER START' } });
 
     const stuCtx = await browser.newContext();
-    const cookiePair = passCookies.split(';')[0].split('=');
-    await stuCtx.addCookies([{ name: cookiePair[0], value: cookiePair[1], domain: '127.0.0.1', path: '/' }]);
+    await stuCtx.setExtraHTTPHeaders({ Cookie: passCookies });
     const stuPage = await stuCtx.newPage();
-    await stuPage.goto(`${baseUrl}/exams/${pracExam.slug}/runner`);
+    await stuPage.goto(`${baseUrl}/exams/${pracExam.slug}/runner`, { waitUntil: 'load' });
     const runnerBody = await stuPage.textContent('body');
-    assert.ok(runnerBody.includes('Task Gamma Edited'), 'Snapshotted task 1 must remain intact despite admin edit');
-    assert.ok(!runnerBody.includes('SHOULD NOT MUTATE ACTIVE ATTEMPT'), 'Post-start task edit must not affect active attempt');
-    assert.ok(runnerBody.includes('Task Alpha'), 'Task 2 must appear');
-    assert.ok(runnerBody.includes('Task Beta'), 'Deleted task must still remain in active attempt snapshot');
-    assert.ok(runnerBody.includes('practical@mathsmanthra.in'), 'Submission email must appear');
+    assert.ok(runnerBody.includes(origQText), 'Snapshotted question text must remain intact');
+    assert.ok(!runnerBody.includes('MUTATED QUESTION TEXT AFTER START'), 'Post-start question edit must not affect active attempt');
     if (ARTIFACT_DIR) await stuPage.screenshot({ path: path.join(ARTIFACT_DIR, 'practical_student_runner.png'), fullPage: true });
-    const timerBeforeReload = await stuPage.textContent('#practicalTimer');
-    await stuPage.reload();
-    const timerAfterReload = await stuPage.textContent('#practicalTimer');
-    assert.ok(timerBeforeReload && timerBeforeReload !== '--:--:--', 'Timer active before reload');
-    assert.ok(timerAfterReload && timerAfterReload !== '--:--:--', 'Timer survives reload');
     await stuCtx.close();
 
-    // 10b. One-published-practical-per-course rule & unpublish-active-attempt preservation
-    const draft2Res = await makeRequest(port, {
-      method: 'POST',
-      path: '/admin/practical-examinations',
-      cookies: adminCookies,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        title: `Practical Exam Draft 2 ${ts}`,
-        courseId: course._id,
-        submissionEmail: 'practical@mathsmanthra.in',
-        durationMinutes: 65,
-        passingMarks: 15,
-      }),
-    });
-    assert.strictEqual(draft2Res.statusCode, 201, 'Second practical draft in same course must be allowed');
-    pracExam2 = JSON.parse(draft2Res.body).exam;
-    await makeRequest(port, {
-      method: 'POST',
-      path: `/admin/practical-examinations/${pracExam2._id}/tasks`,
-      cookies: adminCookies,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ title: 'Draft2 Full Task', maxMarks: 30 }),
-    });
-    const conflictPub = await makeRequest(port, {
-      method: 'POST',
-      path: `/admin/practical-examinations/${pracExam2._id}/publish`,
-      cookies: adminCookies,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'published' }),
-    });
-    assert.strictEqual(conflictPub.statusCode, 409, 'Publishing a second practical exam in same course must fail (409)');
-    assert.ok(JSON.parse(conflictPub.body).message.includes(pracExam.title), 'Error must name conflicting published exam');
-
-    // Unpublish pracExam: existing active attempt still runs & confirms; second draft can now publish
+    // Unpublish pracExam: existing active attempt still loads; second draft can now publish
     const unpubRes = await makeRequest(port, {
       method: 'POST',
       path: `/admin/practical-examinations/${pracExam._id}/publish`,
@@ -361,52 +338,131 @@ function makeRequest(port, { method = 'GET', path: reqPath, cookies = '', header
       body: JSON.stringify({ status: 'draft' }),
     });
     assert.strictEqual(unpubRes.statusCode, 200);
-    const activeRunnerStillWorks = await makeRequest(port, { method: 'GET', path: `/exams/${pracExam.slug}/runner`, cookies: passCookies, headers: { Accept: 'text/html' } });
-    assert.strictEqual(activeRunnerStillWorks.statusCode, 200, 'Active attempt must still load after unpublish');
+    const activeStillLoads = await makeRequest(port, { method: 'GET', path: `/exams/${pracExam.slug}/runner`, cookies: passCookies, headers: { Accept: 'text/html' } });
+    assert.strictEqual(activeStillLoads.statusCode, 200, 'Active attempt still works after unpublish');
 
     const okPub2 = await makeRequest(port, {
       method: 'POST',
-      path: `/admin/practical-examinations/${pracExam2._id}/publish`,
+      path: `/admin/practical-examinations/${badMarkDraft._id}/publish`,
       cookies: adminCookies,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: 'published' }),
     });
-    assert.strictEqual(okPub2.statusCode, 200, 'Second practical exam can publish once first is unpublished');
+    assert.strictEqual(okPub2.statusCode, 200, 'Second exam publishes cleanly once first is unpublished');
+    console.log('  ✔ Test 4 Passed: Eligibility, active snapshot isolation & unpublish safety verified.');
 
-    // 11-13. Confirmation, admin submissions timestamps, evaluation unlocks Live
-    const confRes = await makeRequest(port, { method: 'POST', path: `/exams/attempt/${attempt._id}/confirm-practical`, cookies: passCookies });
-    assert.strictEqual(confRes.statusCode, 200);
-    const subRes = await makeRequest(port, { path: '/admin/practical-submissions', cookies: adminCookies });
-    assert.strictEqual(subRes.statusCode, 200);
-    assert.ok(subRes.body.includes('min') && subRes.body.includes('Manual'));
+    // 5. Historical legacy Practical submission compatibility (view + evaluate + progress sync)
+    const legacyExam = await Examination.create({
+      title: `Legacy Historical Prac ${ts}`,
+      slug: `legacy-hist-prac-${ts}`,
+      category: 'Practical',
+      courseId: course._id,
+      stage: 'practical',
+      durationMinutes: 65,
+      totalMarks: 30,
+      passingMarks: 15,
+      submissionEmail: 'legacy@mathsmanthra.in',
+      practicalInstructions: 'Legacy emailed submission.',
+      status: 'draft',
+    });
+    createdExamIds.push(legacyExam._id);
 
-    const evalRes = await makeRequest(port, {
+    const legacyTask = await PracticalTask.create({
+      examinationId: legacyExam._id,
+      title: 'Historical Legacy Task 1',
+      description: 'Legacy PDF submission task',
+      maxMarks: 30,
+      displayOrder: 1,
+    });
+    createdTaskIds.push(legacyTask._id);
+
+    await CourseAssessmentProgress.create({
+      studentId: stuLegacy._id,
+      courseId: course._id,
+      theoryStatus: 'passed',
+      theoryMarks: 16,
+      theoryPercentage: 80,
+      practicalStatus: 'submitted',
+      liveStatus: 'locked',
+    });
+
+    const legacyAttempt = await ExamAttempt.create({
+      examinationId: legacyExam._id,
+      studentId: stuLegacy._id,
+      attemptNumber: 1,
+      status: 'submitted',
+      practicalSubmissionConfirmed: true,
+      startedAt: new Date(Date.now() - 25 * 60 * 1000),
+      submittedAt: new Date(),
+      expiresAt: new Date(Date.now() + 40 * 60 * 1000),
+      questionSnapshot: [],
+      practicalTaskSnapshot: [{
+        originalTaskId: legacyTask._id,
+        title: legacyTask.title,
+        description: legacyTask.description,
+        instructions: '',
+        maxMarks: 30,
+        attachments: [],
+        displayOrder: 1,
+      }],
+    });
+    createdAttemptIds.push(legacyAttempt._id);
+
+    const subListRes = await makeRequest(port, { path: '/admin/practical-submissions', cookies: adminCookies });
+    assert.strictEqual(subListRes.statusCode, 200);
+    assert.ok(subListRes.body.includes(stuLegacy.fullName) && subListRes.body.includes('min'), 'Legacy submission appears in /admin/practical-submissions');
+
+    const subShowRes = await makeRequest(port, { path: `/admin/practical-submissions/${legacyAttempt._id}`, cookies: adminCookies });
+    assert.strictEqual(subShowRes.statusCode, 200, 'Historical legacy submission review page must load');
+    assert.ok(subShowRes.body.includes('Evaluate Practical Submission'));
+
+    const overMarksRes = await makeRequest(port, {
       method: 'POST',
-      path: `/admin/practical-submissions/${attempt._id}/evaluate`,
+      path: `/admin/practical-submissions/${legacyAttempt._id}/evaluate`,
       cookies: adminCookies,
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ marks: 22, feedback: 'Great practical work' }),
+      body: JSON.stringify({ marks: 35 }),
     });
-    assert.strictEqual(evalRes.statusCode, 200);
-    const finalProg = await CourseAssessmentProgress.findOne({ studentId: stuPass._id, courseId: course._id });
-    assert.strictEqual(finalProg.liveStatus, 'eligible');
-    console.log('  ✔ Tests 6-13 Passed: Runner displays ordered tasks, email confirm, timestamps, & Live unlock verified.');
+    assert.strictEqual(overMarksRes.statusCode, 400, '>30 marks rejected on legacy practical evaluation');
 
-    console.log('\n🎉 ALL PRACTICAL BUILDER & RUNNER REGRESSION TESTS PASSED!');
+    const legacyPassEval = await makeRequest(port, {
+      method: 'POST',
+      path: `/admin/practical-submissions/${legacyAttempt._id}/evaluate`,
+      cookies: adminCookies,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ marks: 24, feedback: 'Historical legacy pass verified' }),
+    });
+    assert.strictEqual(legacyPassEval.statusCode, 200);
+    const legacyResultId = JSON.parse(legacyPassEval.body).result._id;
+
+    // Also confirm /admin/exam-results/exam/:id opens cleanly for historical legacy Practical result
+    await adminPage.goto(`${baseUrl}/admin/exam-results/exam/${legacyResultId}`, { waitUntil: 'networkidle' });
+    const legacyDetailText = await adminPage.textContent('body');
+    assert.ok(legacyDetailText.includes(stuLegacy.fullName) && legacyDetailText.includes('PASSED'), 'Legacy Practical result opens cleanly in Exam Results detail view');
+
+    const legProg = await CourseAssessmentProgress.findOne({ studentId: stuLegacy._id, courseId: course._id });
+    assert.strictEqual(legProg.practicalStatus, 'passed');
+    assert.strictEqual(legProg.liveStatus, 'eligible', 'Evaluating historical legacy Practical submission as PASS unlocks Live');
+
+    await adminCtx.close();
+    console.log('  ✔ Test 5 Passed: Historical legacy Practical submissions remain viewable, evaluable, and sync progression.');
+    console.log('\n🎉 ALL PRACTICAL BUILDER & COMPATIBILITY REGRESSION TESTS PASSED!');
   } finally {
     if (browser) await browser.close();
-    await CourseAssessmentProgress.deleteMany({ studentId: { $in: [stuPass?._id, stuFail?._id].filter(Boolean) } });
-    await ExamResult.deleteMany({ studentId: { $in: [stuPass?._id, stuFail?._id].filter(Boolean) } });
-    await ExamAttempt.deleteMany({ studentId: { $in: [stuPass?._id, stuFail?._id].filter(Boolean) } });
-    if (pracExam) await PracticalTask.deleteMany({ examinationId: pracExam._id });
-    if (pracExam2) await PracticalTask.deleteMany({ examinationId: pracExam2._id });
-    if (pracExam) await Examination.deleteOne({ _id: pracExam._id });
-    if (pracExam2) await Examination.deleteOne({ _id: pracExam2._id });
-    if (theoryExam) await Examination.deleteOne({ _id: theoryExam._id });
-    if (stuPass) await CertificateStudent.deleteOne({ _id: stuPass._id });
-    if (stuFail) await CertificateStudent.deleteOne({ _id: stuFail._id });
-    if (course) await Course.deleteOne({ _id: course._id });
-    if (admin) await User.deleteOne({ _id: admin._id });
+    await Promise.all([
+      ExamResponse.deleteMany({ attemptId: { $in: createdAttemptIds } }),
+      ExamResult.deleteMany({ attemptId: { $in: createdAttemptIds } }),
+      ExamAttempt.deleteMany({ _id: { $in: createdAttemptIds } }),
+      CourseAssessmentProgress.deleteMany({ studentId: { $in: [stuPass?._id, stuFail?._id, stuLegacy?._id].filter(Boolean) } }),
+      PracticalTask.deleteMany({ _id: { $in: createdTaskIds } }),
+      Examination.deleteMany({ _id: { $in: createdExamIds } }),
+      QuestionBank.deleteMany({ _id: { $in: [theoryQ?._id, pracQ10?._id, pracQ20?._id].filter(Boolean) } }),
+      EmailOTP.deleteMany({ email: { $in: [stuPass?.email, stuFail?.email, stuLegacy?.email].filter(Boolean) } }),
+      CertificateStudent.deleteMany({ _id: { $in: [stuPass?._id, stuFail?._id, stuLegacy?._id].filter(Boolean) } }),
+      Course.deleteMany({ _id: course?._id }),
+      User.deleteMany({ _id: admin?._id }),
+    ]);
+    if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
     server.close();
     await mongoose.disconnect();
   }

@@ -62,6 +62,161 @@
     </div>
   </div>
 
+  <% if (type === 'exam' && examResult && examResult.resultStatus === 'pending_evaluation') { %>
+    <% const pendingResponses = (responses || []).filter((r) => r.evaluationStatus === 'pending_manual'); %>
+    <div class="card border-warning shadow-sm mb-4" id="manualEvaluationCard">
+      <div class="card-header bg-warning-subtle fw-semibold d-flex justify-content-between align-items-center">
+        <span><i class="bi bi-pencil-square me-1"></i> Manual Evaluation Required</span>
+        <span class="small text-muted">Passing Threshold: <%= examResult.examinationId?.passingMarks ?? '-' %> / <%= examResult.totalAvailableMarks %></span>
+      </div>
+      <div class="card-body">
+        <form method="POST" action="/admin/exam-results/exam/<%= examResult._id %>/evaluate" id="manualEvaluateForm">
+          <% if (pendingResponses.length === 0) { %>
+            <p class="text-muted small">No individual pending descriptive responses found. Submit overall feedback to finalize evaluation.</p>
+          <% } else { %>
+            <% pendingResponses.forEach((resp, pIdx) => { %>
+              <div class="border rounded p-3 mb-3 bg-light">
+                <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                  <div class="fw-semibold">Question <%= pIdx + 1 %>: <%= resp.questionText || 'Question' %></div>
+                  <span class="badge bg-secondary">Max Marks: <%= resp.maxMarks ?? 1 %></span>
+                </div>
+                <div class="mb-2">
+                  <div class="small fw-semibold text-muted mb-1">Candidate's Written Answer:</div>
+                  <div class="p-2 bg-white border rounded small" style="white-space: pre-wrap;"><%= resp.studentAnswerDisplay || '-' %></div>
+                </div>
+                <% if (resp.markingGuideline) { %>
+                  <div class="mb-2">
+                    <div class="small fw-semibold text-muted mb-1">Evaluation Guideline / Expected Answer:</div>
+                    <div class="p-2 bg-white border rounded small text-muted" style="white-space: pre-wrap;"><%= resp.markingGuideline %></div>
+                  </div>
+                <% } %>
+                <div class="row g-2 align-items-end">
+                  <div class="col-md-4">
+                    <label class="form-label small fw-semibold mb-1" for="marks_<%= resp._id %>">
+                      Award Marks (0 – <%= resp.maxMarks ?? 1 %>) <span class="text-danger">*</span>
+                    </label>
+                    <input type="number" id="marks_<%= resp._id %>" name="marks_<%= resp._id %>"
+                      class="form-control form-control-sm" min="0" max="<%= resp.maxMarks ?? 1 %>" step="0.5" required
+                      placeholder="0 - <%= resp.maxMarks ?? 1 %>">
+                  </div>
+                  <div class="col-md-8">
+                    <label class="form-label small fw-semibold mb-1" for="comment_<%= resp._id %>">Question Comment (optional)</label>
+                    <input type="text" id="comment_<%= resp._id %>" name="comment_<%= resp._id %>"
+                      class="form-control form-control-sm" placeholder="Optional feedback for this answer">
+                  </div>
+                </div>
+              </div>
+            <% }) %>
+          <% } %>
+
+          <div class="mb-3">
+            <label class="form-label fw-semibold" for="evalFeedbackInput">Overall Examiner Feedback</label>
+            <textarea id="evalFeedbackInput" name="feedback" class="form-control" rows="3"
+              placeholder="Enter overall feedback for the student..."></textarea>
+          </div>
+
+          <button type="submit" class="btn btn-primary" id="finalizeEvaluationBtn">
+            <i class="bi bi-check2-circle me-1"></i> Finalize Evaluation
+          </button>
+        </form>
+      </div>
+    </div>
+  <% } %>
+
+  <% if (type === 'exam' && examResult && examResult.resultStatus === 'finalized' && examResult.examinationId?.stage === 'practical') { %>
+    <% const emailMeta = examResult.practicalPassEmail || {}; %>
+    <% const emailState = emailMeta.status || 'not_applicable'; %>
+    <div class="card border-0 shadow-sm mb-4" id="practicalPassEmailCard">
+      <div class="card-header bg-white fw-semibold d-flex justify-content-between align-items-center">
+        <span><i class="bi bi-envelope-check me-1"></i> Practical PASS Email Notification</span>
+        <% if (!examResult.isPassed) { %>
+          <span class="badge bg-secondary" id="emailStatusBadge">NOT SENT (FAILED)</span>
+        <% } else if (emailState === 'sent') { %>
+          <span class="badge bg-success" id="emailStatusBadge">SENT</span>
+        <% } else if (emailState === 'failed') { %>
+          <span class="badge bg-danger" id="emailStatusBadge">FAILED</span>
+        <% } else if (emailState === 'pending') { %>
+          <span class="badge bg-warning text-dark" id="emailStatusBadge">PENDING</span>
+        <% } else { %>
+          <span class="badge bg-secondary" id="emailStatusBadge">NOT SENT</span>
+        <% } %>
+      </div>
+      <div class="card-body">
+        <% if (!examResult.isPassed) { %>
+          <p class="mb-0 small text-muted">
+            Practical result is <strong>FAILED</strong>. Automatic PASS notification emails are only sent when a candidate passes the Practical Examination.
+          </p>
+        <% } else { %>
+          <p class="mb-1 small"><strong>Recipient:</strong> <span id="emailRecipient"><%= emailMeta.recipient || student?.email || '-' %></span></p>
+          <p class="mb-1 small"><strong>Status:</strong> <span id="emailStatusText"><%= emailState.toUpperCase() %></span></p>
+          <% if (emailMeta.sentAt) { %>
+            <p class="mb-1 small"><strong>Sent At:</strong> <span id="emailSentAt"><%= new Date(emailMeta.sentAt).toLocaleString() %></span></p>
+          <% } %>
+          <% if (emailMeta.failureReason) { %>
+            <div class="alert alert-danger py-2 px-3 small mt-2 mb-2" id="emailFailureReason">
+              <strong>Failure Reason:</strong> <%= emailMeta.failureReason %>
+            </div>
+          <% } %>
+          <% if (emailState !== 'sent') { %>
+            <form method="POST" action="/admin/exam-results/exam/<%= examResult._id %>/retry-pass-email" class="mt-2" id="retryPassEmailForm">
+              <button type="submit" class="btn btn-sm btn-warning fw-semibold" id="retryPassEmailBtn">
+                <i class="bi bi-arrow-repeat me-1"></i> Retry PASS Email
+              </button>
+            </form>
+          <% } %>
+        <% } %>
+      </div>
+    </div>
+
+    <% const editableResponses = (responses || []).filter((r) => r.evaluationStatus === 'pending_manual' || r.evaluationStatus === 'manual_graded'); %>
+    <% if (editableResponses.length > 0 || (responses || []).length === 0) { %>
+      <div class="card border-0 shadow-sm mb-4" id="reEvaluateCard">
+        <div class="card-header bg-white fw-semibold d-flex justify-content-between align-items-center">
+          <span><i class="bi bi-pencil me-1"></i> Authorized Result Correction / Re-Evaluation</span>
+          <span class="small text-muted">Passing Threshold: <%= examResult.examinationId?.passingMarks ?? 20 %> / <%= examResult.totalAvailableMarks %></span>
+        </div>
+        <div class="card-body">
+          <form method="POST" action="/admin/exam-results/exam/<%= examResult._id %>/re-evaluate" id="reEvaluateForm">
+            <% if (editableResponses.length > 0) { %>
+              <% editableResponses.forEach((resp, rIdx) => { %>
+                <div class="row g-2 align-items-end mb-2 border-bottom pb-2">
+                  <div class="col-md-5">
+                    <div class="small fw-semibold">Q<%= rIdx + 1 %>: <%= resp.questionText || 'Question' %></div>
+                  </div>
+                  <div class="col-md-3">
+                    <label class="form-label small mb-1" for="corr_marks_<%= resp._id %>">Marks (0 – <%= resp.maxMarks ?? 1 %>)</label>
+                    <input type="number" id="corr_marks_<%= resp._id %>" name="marks_<%= resp._id %>"
+                      class="form-control form-control-sm" min="0" max="<%= resp.maxMarks ?? 1 %>" step="0.5"
+                      value="<%= resp.awardedMarks ?? 0 %>" required>
+                  </div>
+                  <div class="col-md-4">
+                    <label class="form-label small mb-1" for="corr_comment_<%= resp._id %>">Comment</label>
+                    <input type="text" id="corr_comment_<%= resp._id %>" name="comment_<%= resp._id %>"
+                      class="form-control form-control-sm" value="<%= resp.evaluatorComment || '' %>">
+                  </div>
+                </div>
+              <% }) %>
+            <% } else { %>
+              <div class="mb-2">
+                <label class="form-label small fw-semibold" for="corrTotalMarks">Corrected Total Marks (0 – <%= examResult.totalAvailableMarks %>)</label>
+                <input type="number" id="corrTotalMarks" name="marks" class="form-control form-control-sm"
+                  min="0" max="<%= examResult.totalAvailableMarks %>" step="0.5"
+                  value="<%= examResult.obtainedMarks %>" required>
+              </div>
+            <% } %>
+            <div class="mb-2">
+              <label class="form-label small fw-semibold" for="corrFeedback">Updated Feedback</label>
+              <textarea id="corrFeedback" name="feedback" class="form-control form-control-sm" rows="2"><%= examResult.feedback || '' %></textarea>
+            </div>
+            <button type="submit" class="btn btn-sm btn-outline-primary fw-semibold" id="saveCorrectionBtn">
+              Save Authorized Correction
+            </button>
+          </form>
+        </div>
+      </div>
+    <% } %>
+  <% } %>
+
   <% if (type === 'exam' && responses && responses.length > 0) { %>
     <div class="card border-0 shadow-sm mb-4">
       <div class="card-header bg-white fw-semibold">Submitted Answers</div>
@@ -69,11 +224,24 @@
         <% responses.forEach((resp, idx) => { %>
           <div class="border-bottom pb-2 mb-2">
             <div class="fw-semibold">Q<%= idx + 1 %>: <%= resp.questionText || resp.originalQuestionId?.questionText || 'Question unavailable' %></div>
-            <div class="small"><strong>Student Answer:</strong> <%= resp.studentAnswerDisplay || (Array.isArray(resp.studentAnswer) ? resp.studentAnswer.join(', ') : (resp.studentAnswer ?? '-')) %></div>
+            <div class="small" style="white-space: pre-wrap;"><strong>Student Answer:</strong> <%= resp.studentAnswerDisplay || (Array.isArray(resp.studentAnswer) ? resp.studentAnswer.join(', ') : (resp.studentAnswer ?? '-')) %></div>
             <div class="small text-success"><strong>Correct Answer:</strong> <%= resp.correctAnswerDisplay || '—' %></div>
+            <% if (resp.markingGuideline) { %>
+              <div class="small text-muted" style="white-space: pre-wrap;"><strong>Evaluation Guideline:</strong> <%= resp.markingGuideline %></div>
+            <% } %>
+            <% if (resp.evaluatorComment) { %>
+              <div class="small text-info-emphasis"><strong>Examiner Comment:</strong> <%= resp.evaluatorComment %></div>
+            <% } %>
             <div class="small text-muted">
-              <strong>Result:</strong> <%= resp.isCorrect ? 'Correct' : 'Incorrect' %> |
-              <strong>Marks:</strong> <%= resp.marksAwarded ?? 0 %>
+              <strong>Result:</strong>
+              <% if (resp.evaluationStatus === 'pending_manual') { %>
+                <span class="badge bg-warning text-dark">Pending Manual Evaluation</span>
+              <% } else if (resp.evaluationStatus === 'manual_graded') { %>
+                <span class="badge <%= resp.isCorrect ? 'bg-success' : 'bg-danger' %>">Manually Evaluated</span>
+              <% } else { %>
+                <%= resp.isCorrect ? 'Correct' : 'Incorrect' %>
+              <% } %> |
+              <strong>Marks:</strong> <%= resp.awardedMarks ?? 0 %> / <%= resp.maxMarks ?? 1 %>
             </div>
           </div>
         <% }) %>

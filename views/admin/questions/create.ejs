@@ -36,12 +36,11 @@
               <div class="col-md-3">
                 <label class="form-label fw-semibold">Category <span class="text-danger">*</span></label>
                 <div class="btn-group btn-group-sm d-flex mb-1" role="group" aria-label="Stage Category Quick Pick">
-                  <button type="button" class="btn btn-outline-primary"
-                    onclick="document.querySelector('input[name=category]').value='Theory'">Theory</button>
-                  <button type="button" class="btn btn-outline-warning text-dark"
-                    onclick="document.querySelector('input[name=category]').value='Practical'">Practical</button>
+                  <button type="button" id="catBtnTheory" class="btn btn-outline-primary">Theory</button>
+                  <button type="button" id="catBtnPractical"
+                    class="btn btn-outline-warning text-dark">Practical</button>
                 </div>
-                <input type="text" name="category" class="form-control" list="categoryList"
+                <input type="text" name="category" id="questionCategoryInput" class="form-control" list="categoryList"
                   placeholder="Theory or Practical" required>
                 <datalist id="categoryList">
                   <% categories.forEach(cat=> { %>
@@ -280,9 +279,53 @@
       }
     }
 
+    function syncTypeForCategory(categoryVal, isExplicitSwitch) {
+      const normalized = String(categoryVal || '').trim().toLowerCase();
+      if (normalized === 'practical') {
+        typeSelect.value = 'descriptive';
+        updateAnswerPanels();
+      } else if (normalized === 'theory' && isExplicitSwitch && typeSelect.value === 'descriptive') {
+        typeSelect.value = 'single_choice';
+        updateAnswerPanels();
+      }
+    }
+
+    const categoryInput = document.getElementById('questionCategoryInput');
+    const catBtnTheory = document.getElementById('catBtnTheory');
+    const catBtnPractical = document.getElementById('catBtnPractical');
+
+    if (catBtnTheory && categoryInput) {
+      catBtnTheory.addEventListener('click', function () {
+        categoryInput.value = 'Theory';
+        syncTypeForCategory('Theory', true);
+      });
+    }
+    if (catBtnPractical && categoryInput) {
+      catBtnPractical.addEventListener('click', function () {
+        categoryInput.value = 'Practical';
+        syncTypeForCategory('Practical', true);
+      });
+    }
+    if (categoryInput) {
+      categoryInput.addEventListener('input', function () {
+        syncTypeForCategory(categoryInput.value, true);
+      });
+      categoryInput.addEventListener('change', function () {
+        syncTypeForCategory(categoryInput.value, true);
+      });
+    }
+
     typeSelect.addEventListener('change', updateAnswerPanels);
-    document.addEventListener('DOMContentLoaded', updateAnswerPanels);
+    document.addEventListener('DOMContentLoaded', function () {
+      updateAnswerPanels();
+      if (categoryInput && categoryInput.value) {
+        syncTypeForCategory(categoryInput.value, false);
+      }
+    });
     // Initial call in case DOM is already ready
     updateAnswerPanels();
+    if (categoryInput && categoryInput.value) {
+      syncTypeForCategory(categoryInput.value, false);
+    }
   })();
 </script>

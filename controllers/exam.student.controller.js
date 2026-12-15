@@ -672,32 +672,62 @@ exports.startAttempt = async (req, res) => {
       return res.redirect(`/exams/${exam.slug}`);
     }
 
-    // Determine questions to snapshot (both Theory and Practical use QuestionBank)
+    // Determine questions to snapshot (both Theory and Practical use QuestionBank;
+    // preserve legacy Practical support for exams configured with tasks/submissionEmail/instructions and no QuestionBank items)
     const isPractical = (exam.stage || 'theory') === 'practical';
     let questionsToSnapshot = [];
-    const practicalTasksSnapshot = [];
-    if (true) {
-      if (exam.questionSelectionMode === 'manual') {
-        questionsToSnapshot = await QuestionBank.find({
-          _id: { $in: exam.selectedQuestions },
-          status: { $ne: 'archived' },
-        });
-      } else {
-        // Random category rules
-        for (const rule of exam.randomSelectionRules) {
-          const query = { status: { $ne: 'archived' }, category: rule.category };
-          if (rule.topic) query.topic = rule.topic;
-          if (rule.difficulty && rule.difficulty !== 'any') query.difficulty = rule.difficulty;
+    let practicalTasksSnapshot = [];
 
-          const picked = await QuestionBank.aggregate([
-            { $match: query },
-            { $sample: { size: rule.count || 1 } },
-          ]);
-          questionsToSnapshot.push(...picked);
+    if (exam.questionSelectionMode === 'manual') {
+      questionsToSnapshot = await QuestionBank.find({
+        _id: { $in: exam.selectedQuestions },
+        status: { $ne: 'archived' },
+      });
+    } else {
+      // Random category rules
+      for (const rule of exam.randomSelectionRules) {
+        const query = { status: { $ne: 'archived' }, category: rule.category };
+        if (rule.topic) query.topic = rule.topic;
+        if (rule.difficulty && rule.difficulty !== 'any') query.difficulty = rule.difficulty;
+
+        const picked = await QuestionBank.aggregate([
+          { $match: query },
+          { $sample: { size: rule.count || 1 } },
+        ]);
+        questionsToSnapshot.push(...picked);
+      }
+    }
+
+    if (!questionsToSnapshot || questionsToSnapshot.length === 0) {
+      const hasQuestionConfig =
+        (Array.isArray(exam.selectedQuestions) && exam.selectedQuestions.length > 0) ||
+        (Array.isArray(exam.randomSelectionRules) && exam.randomSelectionRules.length > 0);
+
+      let allowLegacyPractical = false;
+      if (isPractical && !hasQuestionConfig) {
+        const PracticalTask = require('../models/PracticalTask');
+        const liveTasks = await PracticalTask.find({ examinationId: exam._id })
+          .sort({ displayOrder: 1, createdAt: 1 })
+          .lean();
+        const hasLegacyMeta = Boolean(
+          (exam.submissionEmail && exam.submissionEmail.trim()) ||
+          (exam.practicalInstructions && exam.practicalInstructions.trim())
+        );
+        if (liveTasks.length > 0 || hasLegacyMeta) {
+          allowLegacyPractical = true;
+          practicalTasksSnapshot = liveTasks.map((t, idx) => ({
+            originalTaskId: t._id,
+            title: t.title,
+            description: t.description || '',
+            instructions: t.instructions || '',
+            maxMarks: t.maxMarks,
+            attachments: (t.attachments || []).map((a) => ({ label: a.label, url: a.url })),
+            displayOrder: t.displayOrder || idx + 1,
+          }));
         }
       }
 
-      if (!questionsToSnapshot || questionsToSnapshot.length === 0) {
+      if (!allowLegacyPractical) {
         const noQMsg = 'Examination question paper is not ready. Please contact administrator.';
         if (req.xhr || req.headers.accept?.includes('application/json')) {
           return res.status(400).json({ success: false, message: noQMsg });
@@ -705,11 +735,9 @@ exports.startAttempt = async (req, res) => {
         req.flash('error', noQMsg);
         return res.redirect(`/exams/${exam.slug}`);
       }
-
+    } else if (exam.randomizeQuestions) {
       // Randomize question sequence if configured
-      if (exam.randomizeQuestions) {
-        questionsToSnapshot = questionsToSnapshot.sort(() => Math.random() - 0.5);
-      }
+      questionsToSnapshot = questionsToSnapshot.sort(() => Math.random() - 0.5);
     }
 
     // Build question snapshot with private answer keys safely locked on server

@@ -88,6 +88,39 @@ const examResultSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    practicalPassEmail: {
+      status: {
+        type: String,
+        enum: ['not_applicable', 'pending', 'sent', 'failed'],
+        default: 'not_applicable',
+        index: true,
+      },
+      recipient: {
+        type: String,
+        default: '',
+        trim: true,
+      },
+      sentAt: {
+        type: Date,
+        default: null,
+      },
+      lastAttemptAt: {
+        type: Date,
+        default: null,
+      },
+      failureReason: {
+        type: String,
+        default: '',
+      },
+      attemptsCount: {
+        type: Number,
+        default: 0,
+      },
+      messageId: {
+        type: String,
+        default: '',
+      },
+    },
   },
   {
     timestamps: true,

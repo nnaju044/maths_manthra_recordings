@@ -10,7 +10,7 @@ const Examination = require('../../models/Examination');
 const Course = require('../../models/Course');
 const PracticalTask = require('../../models/PracticalTask');
 const assessmentProgressService = require('../../services/assessmentProgress.service');
-const emailService = require('../../services/email.service');
+const practicalNotificationService = require('../../services/practicalNotification.service');
 
 function wantsJson(req) {
   return Boolean(req.xhr || (req.headers.accept && req.headers.accept.includes('application/json')));
@@ -298,22 +298,10 @@ exports.evaluate = async (req, res) => {
 
     await assessmentProgressService.syncProgressFromResult(examResult);
 
-    // Send email notification (non-blocking: delivery failure must not corrupt saved result)
-    let emailSent = false;
-    if (process.env.NODE_ENV !== 'test' && attempt.studentId && attempt.studentId.email) {
-      try {
-        await emailService.sendPracticalResultEmail(attempt.studentId.email, {
-          studentName: attempt.studentId.fullName,
-          examTitle: exam.title,
-          marks: rawMarks,
-          totalMarks: 30,
-          isPassed,
-          feedback,
-        });
-        emailSent = true;
-      } catch (mailErr) {
-        console.warn('[Practical Evaluate] Email notification failed (result saved):', mailErr.message);
-      }
+    // Send Practical PASS email ONLY when evaluated as PASS (non-blocking; never sent on FAIL)
+    let emailOutcome = { attempted: false, sent: false, status: 'not_applicable' };
+    if (isPassed) {
+      emailOutcome = await practicalNotificationService.dispatchPracticalPassEmail(examResult._id);
     }
 
     if (req.xhr || req.headers.accept?.includes('application/json')) {
@@ -321,7 +309,8 @@ exports.evaluate = async (req, res) => {
         success: true,
         message: 'Practical evaluation saved.',
         result: examResult,
-        emailSent,
+        emailSent: Boolean(emailOutcome.sent),
+        emailStatus: emailOutcome,
       });
     }
 

@@ -602,17 +602,23 @@
           // Textarea for descriptive
           const inputGroup = document.createElement('div');
           inputGroup.className = 'mb-3';
-          inputGroup.innerHTML = `
-            <label class="form-label text-muted small fw-semibold">Your Detailed Answer</label>
-            <textarea class="form-control bg-light" id="textareaAnswerInput" rows="7" placeholder="Write your full explanation or steps here...">${s.answer || ''}</textarea>
-          `;
+          const lbl = document.createElement('label');
+          lbl.className = 'form-label text-muted small fw-semibold';
+          lbl.textContent = 'Your Detailed Answer';
+          const txt = document.createElement('textarea');
+          txt.className = 'form-control bg-light';
+          txt.id = 'textareaAnswerInput';
+          txt.rows = 10;
+          txt.placeholder = 'Write your full explanation, steps, or practical work details here...';
+          txt.value = s.answer || '';
+          inputGroup.appendChild(lbl);
+          inputGroup.appendChild(txt);
           container.appendChild(inputGroup);
 
-          const txt = document.getElementById('textareaAnswerInput');
           txt.addEventListener('input', (e) => {
-            const val = e.target.value.trim();
-            s.answer = val;
-            s.isAnswered = val.length > 0;
+            const rawVal = e.target.value;
+            s.answer = rawVal;
+            s.isAnswered = rawVal.trim().length > 0;
             triggerAutosave(q._id);
           });
         }

@@ -173,5 +173,8 @@ router.post('/certifications/:progressId/progress-card', certificationCtrl.toggl
 // Exam Results & Passed Students Management
 router.get('/exam-results', examResultsCtrl.index);
 router.get('/exam-results/:type/:id', examResultsCtrl.show);
+router.post('/exam-results/exam/:id/evaluate', examResultsCtrl.evaluate);
+router.post('/exam-results/exam/:id/re-evaluate', examResultsCtrl.reEvaluate);
+router.post('/exam-results/exam/:id/retry-pass-email', examResultsCtrl.retryPassEmail);
 
 module.exports = router;

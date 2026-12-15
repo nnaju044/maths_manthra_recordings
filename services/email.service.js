@@ -260,6 +260,68 @@ function resetTransporter() {
   transporter = null;
 }
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/**
+ * Send mail via configured Nodemailer transport, reset cached transport on error,
+ * and verify provider recipient acceptance.
+ */
+async function dispatchAndVerifyMail(mailOptions, to) {
+  const transport = getTransporter();
+  let result;
+  try {
+    result = await transport.sendMail(mailOptions);
+  } catch (sendErr) {
+    // Clear cached transporter so a broken socket/auth failure does not poison warm serverless invocations
+    resetTransporter();
+    throw sendErr;
+  }
+
+  const normalizedTo = extractEmailAddress(to);
+  const accepted = Array.isArray(result && result.accepted)
+    ? result.accepted.map(extractEmailAddress).filter(Boolean)
+    : [];
+  const rejected = Array.isArray(result && result.rejected)
+    ? result.rejected.map(extractEmailAddress).filter(Boolean)
+    : [];
+  const pending = Array.isArray(result && result.pending)
+    ? result.pending.map(extractEmailAddress).filter(Boolean)
+    : [];
+  const responseStr = (result && typeof result.response === 'string') ? result.response.slice(0, 120) : '';
+
+  const isAccepted = Boolean(
+    result &&
+    normalizedTo &&
+    rejected.length === 0 &&
+    pending.length === 0 &&
+    accepted.includes(normalizedTo)
+  );
+
+  if (!isAccepted) {
+    console.error('[EMAIL] Provider did not accept recipient:', {
+      recipient: maskEmail(to),
+      acceptedCount: accepted.length,
+      rejectedCount: rejected.length,
+      pendingCount: pending.length,
+      response: responseStr || 'no-response',
+    });
+    const rejErr = new Error('Email provider rejected or did not accept the recipient address.');
+    rejErr.code = 'PROVIDER_REJECTED';
+    rejErr.responseCode = 550;
+    rejErr.response = responseStr;
+    throw rejErr;
+  }
+
+  return result;
+}
+
 /**
  * Send OTP email to a student.
  *
@@ -337,53 +399,14 @@ async function sendOTPEmail(to, otp, options = {}) {
     `,
   };
 
-  const transport = getTransporter();
-  let result;
-  try {
-    result = await transport.sendMail(mailOptions);
-  } catch (sendErr) {
-    // Clear cached transporter so a broken socket/auth failure does not poison warm serverless invocations
-    resetTransporter();
-    throw sendErr;
-  }
-
-  const normalizedTo = extractEmailAddress(to);
-  const accepted = Array.isArray(result && result.accepted)
-    ? result.accepted.map(extractEmailAddress).filter(Boolean)
-    : [];
-  const rejected = Array.isArray(result && result.rejected)
-    ? result.rejected.map(extractEmailAddress).filter(Boolean)
-    : [];
-  const pending = Array.isArray(result && result.pending)
-    ? result.pending.map(extractEmailAddress).filter(Boolean)
-    : [];
+  const result = await dispatchAndVerifyMail(mailOptions, to);
   const responseStr = (result && typeof result.response === 'string') ? result.response.slice(0, 120) : '';
-
-  const isAccepted = Boolean(
-    result &&
-    normalizedTo &&
-    rejected.length === 0 &&
-    pending.length === 0 &&
-    accepted.includes(normalizedTo)
-  );
-
-  if (!isAccepted) {
-    console.error('[EMAIL] Provider did not accept recipient:', {
-      recipient: maskEmail(to),
-      acceptedCount: accepted.length,
-      rejectedCount: rejected.length,
-      pendingCount: pending.length,
-      response: responseStr || 'no-response',
-    });
-    const rejErr = new Error('Email provider rejected or did not accept the recipient address.');
-    rejErr.code = 'PROVIDER_REJECTED';
-    rejErr.responseCode = 550;
-    rejErr.response = responseStr;
-    throw rejErr;
-  }
+  const acceptedCount = Array.isArray(result.accepted) ? result.accepted.length : 0;
+  const rejectedCount = Array.isArray(result.rejected) ? result.rejected.length : 0;
+  const pendingCount = Array.isArray(result.pending) ? result.pending.length : 0;
 
   console.log(
-    `[EMAIL] OTP accepted for ${maskEmail(to)} — MessageId: ${result.messageId || 'n/a'}, Accepted: ${accepted.length}, Rejected: ${rejected.length}, Pending: ${pending.length}, Response: ${responseStr || 'OK'}`
+    `[EMAIL] OTP accepted for ${maskEmail(to)} — MessageId: ${result.messageId || 'n/a'}, Accepted: ${acceptedCount}, Rejected: ${rejectedCount}, Pending: ${pendingCount}, Response: ${responseStr || 'OK'}`
   );
   return result;
 }
@@ -421,38 +444,91 @@ function checkSmtpConfig() {
 }
 
 /**
- * Send Practical Examination result notification to a student.
+ * Send Practical Examination PASS notification to a student.
+ * Never call for FAIL outcomes; only triggered when admin marks Practical as PASSED.
  */
-async function sendPracticalResultEmail(to, { studentName, examTitle, marks, totalMarks = 30, isPassed, feedback = '' }) {
+async function sendPracticalPassEmail(
+  to,
+  { studentName, courseTitle = '', examTitle = 'Practical Examination', marks, totalMarks = 30, feedback = '' }
+) {
   const from = resolveSender(process.env.SMTP_USER);
-  const appName = process.env.APP_NAME || 'Maths Manthra';
-  const statusLabel = isPassed ? 'PASSED' : 'NOT PASSED';
-  const nextStepText = isPassed
-    ? 'Congratulations! You qualify for the Live Examination, which will be scheduled by the academic team.'
-    : 'You did not achieve the required passing marks for this practical examination.';
+  const appName = (process.env.APP_NAME || 'Maths Manthra').trim();
+  const safeStudentName = String(studentName || 'Candidate').trim();
+  const resolvedCourse = String(courseTitle || examTitle || 'Course').trim();
+  const safeFeedback = String(feedback || '').trim();
+  const scoreLine =
+    marks !== undefined && marks !== null && Number.isFinite(Number(marks))
+      ? `Score: ${marks} / ${totalMarks}`
+      : '';
 
-  const mailOptions = {
-    from,
-    to,
-    subject: `Practical Examination Result: ${statusLabel} — ${examTitle} | ${appName}`,
-    text: [
-      `Dear ${studentName || 'Student'},`,
-      '',
-      `Your practical examination "${examTitle}" has been evaluated.`,
-      `Score: ${marks} / ${totalMarks}`,
-      `Outcome: ${statusLabel}`,
-      feedback ? `Instructor Feedback: ${feedback}` : '',
-      '',
-      nextStepText,
-      '',
-      `— ${appName} Academy`,
-    ].filter(Boolean).join('\n'),
-  };
+  const subject = 'Congratulations! You Passed Your Practical Examination';
 
-  const transport = getTransporter();
-  const result = await transport.sendMail(mailOptions);
-  console.log(`[EMAIL] Practical result notification accepted for ${maskEmail(to)} — MessageId: ${result.messageId || 'n/a'}`);
+  const text = [
+    `Dear ${safeStudentName},`,
+    '',
+    `Congratulations! You have successfully PASSED your Practical Examination for the course "${resolvedCourse}".`,
+    examTitle && examTitle !== resolvedCourse ? `Examination: ${examTitle}` : '',
+    scoreLine,
+    safeFeedback ? `Examiner Feedback: ${safeFeedback}` : '',
+    '',
+    'Next Stage — Live Examination Eligibility:',
+    'You are now eligible for the Live Examination stage.',
+    'Live examination scheduling details will follow shortly from our academic team.',
+    '',
+    `Best regards,`,
+    `${appName} / Eduvibe Academy`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const html = `
+    <!DOCTYPE html>
+    <html lang="en">
+    <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
+    <body style="margin:0;padding:0;background:#f4f6f8;font-family:'Segoe UI',Tahoma,Geneva,Verdana,sans-serif;">
+      <div style="max-width:560px;margin:32px auto;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 4px 20px rgba(0,0,0,0.08);">
+        <div style="background:linear-gradient(135deg,#0f766e 0%,#1d4ed8 100%);padding:28px 24px;text-align:center;">
+          <h1 style="color:#ffffff;font-size:21px;margin:0;font-weight:700;">${escapeHtml(appName)} / Eduvibe</h1>
+          <p style="color:rgba(255,255,255,0.9);font-size:13px;margin:6px 0 0;">Practical Examination Result</p>
+        </div>
+        <div style="padding:28px 24px;color:#1e293b;font-size:15px;line-height:1.6;">
+          <p style="margin:0 0 14px;">Dear <strong>${escapeHtml(safeStudentName)}</strong>,</p>
+          <p style="margin:0 0 16px;">
+            Congratulations! We are pleased to confirm that you have <strong>PASSED</strong> your Practical Examination for
+            <strong>${escapeHtml(resolvedCourse)}</strong>.
+          </p>
+          <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:14px 16px;margin-bottom:18px;">
+            <p style="margin:0 0 6px;color:#166534;font-weight:700;">Status: PASSED &mdash; Live Examination Eligible</p>
+            ${scoreLine ? `<p style="margin:0 0 4px;font-size:14px;color:#334155;"><strong>${escapeHtml(scoreLine)}</strong></p>` : ''}
+            ${safeFeedback ? `<p style="margin:6px 0 0;font-size:13px;color:#475569;"><strong>Examiner Feedback:</strong> ${escapeHtml(safeFeedback)}</p>` : ''}
+          </div>
+          <p style="margin:0 0 12px;">
+            You are now eligible for the <strong>Live Examination</strong>. Live examination scheduling details will follow from our academic team.
+          </p>
+          <p style="margin:18px 0 0;color:#475569;font-size:14px;">
+            Best regards,<br>
+            <strong>${escapeHtml(appName)} &mdash; Eduvibe Academy</strong>
+          </p>
+        </div>
+      </div>
+    </body>
+    </html>
+  `;
+
+  const mailOptions = { from, to, subject, text, html };
+  const result = await dispatchAndVerifyMail(mailOptions, to);
+  console.log(`[EMAIL] Practical PASS notification accepted for ${maskEmail(to)} — MessageId: ${result.messageId || 'n/a'}`);
   return result;
+}
+
+/**
+ * Legacy wrapper retained for backward compatibility; enforces PASS-only policy.
+ */
+async function sendPracticalResultEmail(to, payload = {}) {
+  if (!payload.isPassed) {
+    return { skipped: true, reason: 'Practical failure results do not trigger candidate email notifications.' };
+  }
+  return sendPracticalPassEmail(to, payload);
 }
 
 /**
@@ -527,6 +603,7 @@ async function sendLiveResultEmail(to, { studentName, courseTitle, marks, totalM
 
 module.exports = {
   sendOTPEmail,
+  sendPracticalPassEmail,
   sendPracticalResultEmail,
   sendLiveScheduleEmail,
   sendLiveResultEmail,

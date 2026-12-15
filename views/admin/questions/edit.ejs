@@ -44,10 +44,11 @@
               <div class="col-md-3">
                 <label class="form-label fw-semibold">Category <span class="text-danger">*</span></label>
                 <div class="btn-group btn-group-sm d-flex mb-1" role="group" aria-label="Stage Category Quick Pick">
-                  <button type="button" class="btn btn-outline-primary" onclick="document.querySelector('input[name=category]').value='Theory'">Theory</button>
-                  <button type="button" class="btn btn-outline-warning text-dark" onclick="document.querySelector('input[name=category]').value='Practical'">Practical</button>
+                  <button type="button" class="btn btn-outline-primary" id="catBtnTheory">Theory</button>
+                  <button type="button" class="btn btn-outline-warning text-dark"
+                    id="catBtnPractical">Practical</button>
                 </div>
-                <input type="text" name="category" class="form-control" list="categoryList"
+                <input type="text" name="category" id="questionCategoryInput" class="form-control" list="categoryList"
                   value="<%= question.category %>" required>
                 <datalist id="categoryList">
                   <% categories.forEach(cat=> { %>
@@ -312,7 +313,45 @@
     }
 
     typeSelect.addEventListener('change', updateAnswerPanels);
-    document.addEventListener('DOMContentLoaded', updateAnswerPanels);
+
+    const categoryInput = document.getElementById('questionCategoryInput');
+    const btnTheory = document.getElementById('catBtnTheory');
+    const btnPractical = document.getElementById('catBtnPractical');
+
+    function syncTypeForCategory(val, forceTheoryReset) {
+      const normalized = String(val || '').trim().toLowerCase();
+      if (normalized === 'practical') {
+        typeSelect.value = 'descriptive';
+        updateAnswerPanels();
+      } else if (normalized === 'theory' && (forceTheoryReset || typeSelect.value === 'descriptive')) {
+        typeSelect.value = 'single_choice';
+        updateAnswerPanels();
+      }
+    }
+
+    if (btnTheory && categoryInput) {
+      btnTheory.addEventListener('click', function () {
+        categoryInput.value = 'Theory';
+        syncTypeForCategory('Theory', true);
+      });
+    }
+    if (btnPractical && categoryInput) {
+      btnPractical.addEventListener('click', function () {
+        categoryInput.value = 'Practical';
+        syncTypeForCategory('Practical', false);
+      });
+    }
+    if (categoryInput) {
+      categoryInput.addEventListener('input', function () { syncTypeForCategory(this.value, false); });
+      categoryInput.addEventListener('change', function () { syncTypeForCategory(this.value, false); });
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+      if (categoryInput && String(categoryInput.value || '').trim().toLowerCase() === 'practical') {
+        syncTypeForCategory('Practical', false);
+      }
+      updateAnswerPanels();
+    });
     // Initial call in case DOM is already ready
     updateAnswerPanels();
   })();

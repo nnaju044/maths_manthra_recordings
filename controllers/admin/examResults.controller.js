@@ -11,12 +11,26 @@ const Course = require('../../models/Course');
 const CertificateStudent = require('../../models/CertificateStudent');
 const CourseAssessmentProgress = require('../../models/CourseAssessmentProgress');
 const LiveExaminationSession = require('../../models/LiveExaminationSession');
+const assessmentProgressService = require('../../services/assessmentProgress.service');
+const practicalNotificationService = require('../../services/practicalNotification.service');
 
 function wantsJson(req) {
   return (
     req.xhr ||
     (req.headers.accept && req.headers.accept.includes('application/json'))
   );
+}
+
+function safeRedirect(req, res, targetUrl) {
+  if (res.headersSent) return;
+  if (req.session && typeof req.session.save === 'function') {
+    return req.session.save(() => {
+      if (!res.headersSent) {
+        return res.redirect(303, targetUrl);
+      }
+    });
+  }
+  return res.redirect(303, targetUrl);
 }
 
 /**
@@ -392,6 +406,9 @@ exports.show = async (req, res, next) => {
       return {
         ...resp,
         questionText: snap?.questionText || orig?.questionText || '[Question unavailable / deleted]',
+        questionType: snap?.questionType || orig?.questionType || 'single_choice',
+        markingGuideline: orig?.markingGuideline || '',
+        maxMarks: resp.maxMarks ?? snap?.marks ?? orig?.marks ?? 1,
         studentAnswerDisplay: formatAns(resp.studentAnswer),
         correctAnswerDisplay: rawCorrect.length ? formatAns(rawCorrect) : 'Manual / Subjective',
       };
@@ -419,6 +436,436 @@ exports.show = async (req, res, next) => {
       previousAttempts,
       progress,
     });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * Shared helper: validate submitted marks/feedback and compute ExamResult totals.
+ */
+function buildEvaluationComputation(examResult, exam, responses, body, { isReevaluation = false } = {}) {
+  const safeBody = body || {};
+  const bodyResponseMarks = (typeof safeBody.responseMarks === 'object' && safeBody.responseMarks) || {};
+  const bodyResponseComments = (typeof safeBody.responseComments === 'object' && safeBody.responseComments) || {};
+  const targetStatuses = isReevaluation ? ['pending_manual', 'manual_graded'] : ['pending_manual'];
+  const manualResponses = responses.filter((r) => targetStatuses.includes(r.evaluationStatus));
+
+  // Support legacy practical submissions with zero ExamResponse records during re-evaluation
+  if (responses.length === 0 && isReevaluation && safeBody.marks !== undefined && safeBody.marks !== '') {
+    const totalAvailableMarks = Number(examResult.totalAvailableMarks || (exam && exam.totalMarks) || 30);
+    const parsedMarks = Number(safeBody.marks);
+    if (!Number.isFinite(parsedMarks) || parsedMarks < 0 || parsedMarks > totalAvailableMarks) {
+      return { error: `Awarded marks must be a number between 0 and ${totalAvailableMarks}.` };
+    }
+    const finalObtainedMarks = Math.max(0, Math.round(parsedMarks * 100) / 100);
+    const percentage =
+      totalAvailableMarks > 0
+        ? Math.max(0, Math.round((finalObtainedMarks / totalAvailableMarks) * 1000) / 10)
+        : 0;
+    const stage = (exam && exam.stage) || 'theory';
+    const passingMarks =
+      exam && exam.passingMarks !== undefined && exam.passingMarks !== null
+        ? Number(exam.passingMarks)
+        : stage === 'practical'
+          ? 20
+          : 40;
+    const isPassed =
+      finalObtainedMarks >= passingMarks &&
+      (stage !== 'theory' || percentage >= assessmentProgressService.THEORY_PASS_PERCENTAGE);
+
+    return {
+      plannedUpdates: [],
+      totalAvailableMarks,
+      finalObtainedMarks,
+      percentage,
+      correctCount: examResult.correctCount || 0,
+      incorrectCount: examResult.incorrectCount || 0,
+      unansweredCount: examResult.unansweredCount || 0,
+      isPassed,
+      stage,
+      feedback: String(safeBody.feedback || '').trim(),
+    };
+  }
+
+  const plannedUpdates = [];
+  for (const resp of responses) {
+    const respId = String(resp._id);
+    const maxMarks = Number(resp.maxMarks || 1);
+    const rawMarkInput =
+      bodyResponseMarks[respId] !== undefined
+        ? bodyResponseMarks[respId]
+        : safeBody[`marks_${respId}`] !== undefined
+          ? safeBody[`marks_${respId}`]
+          : manualResponses.length === 1 && targetStatuses.includes(resp.evaluationStatus) && safeBody.marks !== undefined
+            ? safeBody.marks
+            : undefined;
+
+    if (targetStatuses.includes(resp.evaluationStatus) || rawMarkInput !== undefined) {
+      if (rawMarkInput === undefined || rawMarkInput === '') {
+        return { error: `Marks are required for all evaluated descriptive questions (0 to ${maxMarks}).` };
+      }
+
+      const parsedMarks = Number(rawMarkInput);
+      if (!Number.isFinite(parsedMarks) || parsedMarks < 0 || parsedMarks > maxMarks) {
+        return { error: `Awarded marks must be a number between 0 and ${maxMarks}.` };
+      }
+
+      const rawComment =
+        bodyResponseComments[respId] !== undefined
+          ? bodyResponseComments[respId]
+          : safeBody[`comment_${respId}`] !== undefined
+            ? safeBody[`comment_${respId}`]
+            : resp.evaluatorComment || '';
+
+      plannedUpdates.push({
+        resp,
+        awardedMarks: parsedMarks,
+        isCorrect: parsedMarks > 0,
+        evaluatorComment: String(rawComment || '').trim(),
+      });
+    }
+  }
+
+  const updateById = new Map(plannedUpdates.map((u) => [String(u.resp._id), u]));
+
+  let totalAvailableMarks = 0;
+  let obtainedMarks = 0;
+  let correctCount = 0;
+  let incorrectCount = 0;
+  let unansweredCount = 0;
+
+  for (const resp of responses) {
+    const planned = updateById.get(String(resp._id));
+    const maxMarks = Number(resp.maxMarks || 1);
+    totalAvailableMarks += maxMarks;
+
+    if (planned) {
+      obtainedMarks += planned.awardedMarks;
+      if (planned.awardedMarks > 0) {
+        correctCount += 1;
+      } else {
+        incorrectCount += 1;
+      }
+    } else if (resp.evaluationStatus === 'unanswered') {
+      unansweredCount += 1;
+    } else {
+      obtainedMarks += Number(resp.awardedMarks || 0);
+      if (resp.isCorrect) {
+        correctCount += 1;
+      } else {
+        incorrectCount += 1;
+      }
+    }
+  }
+
+  if (totalAvailableMarks <= 0) {
+    totalAvailableMarks = Number(examResult.totalAvailableMarks || (exam && exam.totalMarks) || 30);
+  }
+
+  const finalObtainedMarks = Math.max(0, Math.round(obtainedMarks * 100) / 100);
+  const percentage =
+    totalAvailableMarks > 0
+      ? Math.max(0, Math.round((finalObtainedMarks / totalAvailableMarks) * 1000) / 10)
+      : 0;
+
+  const stage = (exam && exam.stage) || 'theory';
+  const passingMarks =
+    exam && exam.passingMarks !== undefined && exam.passingMarks !== null
+      ? Number(exam.passingMarks)
+      : stage === 'practical'
+        ? 20
+        : 40;
+  const isPassed =
+    finalObtainedMarks >= passingMarks &&
+    (stage !== 'theory' || percentage >= assessmentProgressService.THEORY_PASS_PERCENTAGE);
+
+  return {
+    plannedUpdates,
+    totalAvailableMarks,
+    finalObtainedMarks,
+    percentage,
+    correctCount,
+    incorrectCount,
+    unansweredCount,
+    isPassed,
+    stage,
+    feedback: String(safeBody.feedback || '').trim(),
+  };
+}
+
+/**
+ * POST /admin/exam-results/exam/:id/evaluate
+ * Admin manual evaluation for pending descriptive / manual responses in an ExamResult.
+ */
+exports.evaluate = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: 'Invalid result ID.' });
+      req.flash('error', 'Invalid result ID.');
+      return safeRedirect(req, res, '/admin/exam-results');
+    }
+
+    const examResult = await ExamResult.findById(id)
+      .populate('studentId', 'fullName email studentId')
+      .populate('examinationId');
+
+    if (!examResult) {
+      if (wantsJson(req)) return res.status(404).json({ success: false, message: 'Exam result not found.' });
+      req.flash('error', 'Exam result not found.');
+      return safeRedirect(req, res, '/admin/exam-results');
+    }
+
+    if (examResult.resultStatus !== 'pending_evaluation') {
+      const conflictMsg = 'This examination result has already been evaluated and finalized.';
+      if (wantsJson(req)) return res.status(409).json({ success: false, message: conflictMsg });
+      req.flash('error', conflictMsg);
+      return safeRedirect(req, res, `/admin/exam-results/exam/${id}`);
+    }
+
+    const exam = examResult.examinationId;
+    const responses = await ExamResponse.find({ attemptId: examResult.attemptId });
+    const computed = buildEvaluationComputation(examResult, exam, responses, req.body, { isReevaluation: false });
+
+    if (computed.error) {
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: computed.error });
+      req.flash('error', computed.error);
+      return safeRedirect(req, res, `/admin/exam-results/exam/${id}`);
+    }
+
+    const now = new Date();
+    // Atomic concurrency guard: only transition from pending_evaluation -> finalized once
+    const finalizedResult = await ExamResult.findOneAndUpdate(
+      { _id: examResult._id, resultStatus: 'pending_evaluation' },
+      {
+        $set: {
+          obtainedMarks: computed.finalObtainedMarks,
+          totalAvailableMarks: computed.totalAvailableMarks,
+          percentage: computed.percentage,
+          correctCount: computed.correctCount,
+          incorrectCount: computed.incorrectCount,
+          unansweredCount: computed.unansweredCount,
+          pendingManualCount: 0,
+          isPassed: computed.isPassed,
+          resultStatus: 'finalized',
+          finalizedAt: now,
+          feedback: computed.feedback,
+          evaluatedBy: req.user ? req.user._id : null,
+        },
+      },
+      { new: true }
+    );
+
+    if (!finalizedResult) {
+      const conflictMsg = 'This examination result has already been evaluated and finalized.';
+      if (wantsJson(req)) return res.status(409).json({ success: false, message: conflictMsg });
+      req.flash('error', conflictMsg);
+      return safeRedirect(req, res, `/admin/exam-results/exam/${id}`);
+    }
+
+    // Persist per-response manual grades only after winning the atomic lock
+    for (const u of computed.plannedUpdates) {
+      u.resp.evaluationStatus = 'manual_graded';
+      u.resp.awardedMarks = u.awardedMarks;
+      u.resp.isCorrect = u.isCorrect;
+      u.resp.evaluatorComment = u.evaluatorComment;
+      u.resp.evaluatorId = req.user ? req.user._id : null;
+      u.resp.evaluatedAt = now;
+      await u.resp.save();
+    }
+
+    await assessmentProgressService.syncProgressFromResult(finalizedResult);
+
+    // Send Practical PASS email ONLY when evaluated as PASS (never on FAIL)
+    let emailOutcome = { attempted: false, sent: false, status: 'not_applicable' };
+    if (computed.stage === 'practical' && computed.isPassed) {
+      emailOutcome = await practicalNotificationService.dispatchPracticalPassEmail(finalizedResult._id);
+    }
+
+    const latestResult = await ExamResult.findById(finalizedResult._id).lean();
+
+    if (wantsJson(req)) {
+      return res.status(200).json({
+        success: true,
+        message: 'Evaluation finalized successfully.',
+        result: latestResult || finalizedResult,
+        emailSent: Boolean(emailOutcome.sent),
+        emailStatus: emailOutcome,
+      });
+    }
+
+    let flashMsg = `Evaluation finalized (${computed.finalObtainedMarks}/${computed.totalAvailableMarks} — ${computed.isPassed ? 'PASSED' : 'FAILED'}).`;
+    if (computed.stage === 'practical' && computed.isPassed) {
+      if (emailOutcome.sent) {
+        flashMsg += ' Practical PASS email sent to candidate.';
+      } else if (emailOutcome.status === 'failed') {
+        flashMsg += ' Practical PASS email delivery failed; use Retry Email below.';
+      }
+    }
+    req.flash('success', flashMsg);
+    return safeRedirect(req, res, `/admin/exam-results/exam/${id}`);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * POST /admin/exam-results/exam/:id/re-evaluate
+ * Explicit authorized correction workflow for an already finalized result.
+ * If FAIL -> PASS on Practical, unlocks Live and dispatches the Practical PASS email once.
+ */
+exports.reEvaluate = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: 'Invalid result ID.' });
+      req.flash('error', 'Invalid result ID.');
+      return safeRedirect(req, res, '/admin/exam-results');
+    }
+
+    const examResult = await ExamResult.findById(id)
+      .populate('studentId', 'fullName email studentId')
+      .populate('examinationId');
+
+    if (!examResult) {
+      if (wantsJson(req)) return res.status(404).json({ success: false, message: 'Exam result not found.' });
+      req.flash('error', 'Exam result not found.');
+      return safeRedirect(req, res, '/admin/exam-results');
+    }
+
+    if (examResult.resultStatus !== 'finalized') {
+      const msg = 'Re-evaluation applies only to finalized results.';
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: msg });
+      req.flash('error', msg);
+      return safeRedirect(req, res, `/admin/exam-results/exam/${id}`);
+    }
+
+    const exam = examResult.examinationId;
+    const responses = await ExamResponse.find({ attemptId: examResult.attemptId });
+    const computed = buildEvaluationComputation(examResult, exam, responses, req.body, { isReevaluation: true });
+
+    if (computed.error) {
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: computed.error });
+      req.flash('error', computed.error);
+      return safeRedirect(req, res, `/admin/exam-results/exam/${id}`);
+    }
+
+    const now = new Date();
+    const updatedResult = await ExamResult.findOneAndUpdate(
+      { _id: examResult._id, resultStatus: 'finalized' },
+      {
+        $set: {
+          obtainedMarks: computed.finalObtainedMarks,
+          totalAvailableMarks: computed.totalAvailableMarks,
+          percentage: computed.percentage,
+          correctCount: computed.correctCount,
+          incorrectCount: computed.incorrectCount,
+          unansweredCount: computed.unansweredCount,
+          pendingManualCount: 0,
+          isPassed: computed.isPassed,
+          finalizedAt: now,
+          feedback: computed.feedback,
+          evaluatedBy: req.user ? req.user._id : null,
+        },
+      },
+      { new: true }
+    );
+
+    for (const u of computed.plannedUpdates) {
+      u.resp.evaluationStatus = 'manual_graded';
+      u.resp.awardedMarks = u.awardedMarks;
+      u.resp.isCorrect = u.isCorrect;
+      u.resp.evaluatorComment = u.evaluatorComment;
+      u.resp.evaluatorId = req.user ? req.user._id : null;
+      u.resp.evaluatedAt = now;
+      await u.resp.save();
+    }
+
+    await assessmentProgressService.syncProgressFromResult(updatedResult);
+
+    let emailOutcome = { attempted: false, sent: false, status: updatedResult.practicalPassEmail?.status || 'not_applicable' };
+    if (computed.stage === 'practical' && computed.isPassed) {
+      emailOutcome = await practicalNotificationService.dispatchPracticalPassEmail(updatedResult._id);
+    }
+
+    const latestResult = await ExamResult.findById(updatedResult._id).lean();
+
+    if (wantsJson(req)) {
+      return res.status(200).json({
+        success: true,
+        message: 'Evaluation corrected successfully.',
+        result: latestResult || updatedResult,
+        emailSent: Boolean(emailOutcome.sent),
+        emailStatus: emailOutcome,
+      });
+    }
+
+    let flashMsg = `Evaluation updated (${computed.finalObtainedMarks}/${computed.totalAvailableMarks} — ${computed.isPassed ? 'PASSED' : 'FAILED'}).`;
+    if (computed.stage === 'practical' && computed.isPassed && emailOutcome.sent) {
+      flashMsg += ' Practical PASS email sent to candidate.';
+    }
+    req.flash('success', flashMsg);
+    return safeRedirect(req, res, `/admin/exam-results/exam/${id}`);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * POST /admin/exam-results/exam/:id/retry-pass-email
+ * Retry Practical PASS email notification after a prior SMTP failure.
+ */
+exports.retryPassEmail = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: 'Invalid result ID.' });
+      req.flash('error', 'Invalid result ID.');
+      return safeRedirect(req, res, '/admin/exam-results');
+    }
+
+    const examResult = await ExamResult.findById(id).populate('examinationId', 'stage title');
+    if (!examResult) {
+      if (wantsJson(req)) return res.status(404).json({ success: false, message: 'Exam result not found.' });
+      req.flash('error', 'Exam result not found.');
+      return safeRedirect(req, res, '/admin/exam-results');
+    }
+
+    const stage = examResult.examinationId?.stage || 'theory';
+    if (stage !== 'practical' || examResult.resultStatus !== 'finalized' || !examResult.isPassed) {
+      const msg = 'PASS email retry is only allowed for finalized passed Practical results.';
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: msg });
+      req.flash('error', msg);
+      return safeRedirect(req, res, `/admin/exam-results/exam/${id}`);
+    }
+
+    const emailOutcome = await practicalNotificationService.dispatchPracticalPassEmail(examResult._id, {
+      allowRetry: true,
+    });
+    const latestResult = await ExamResult.findById(examResult._id).lean();
+
+    if (wantsJson(req)) {
+      const ok = Boolean(emailOutcome.sent || emailOutcome.alreadySent);
+      return res.status(ok ? 200 : 502).json({
+        success: ok,
+        message: emailOutcome.sent
+          ? 'Practical PASS email sent successfully.'
+          : emailOutcome.alreadySent
+            ? 'Practical PASS email was already sent.'
+            : emailOutcome.failureReason || 'Failed to send Practical PASS email.',
+        notification: latestResult?.practicalPassEmail || emailOutcome,
+      });
+    }
+
+    if (emailOutcome.sent) {
+      req.flash('success', `Practical PASS email sent to ${emailOutcome.recipient}.`);
+    } else if (emailOutcome.alreadySent) {
+      req.flash('info', 'Practical PASS email was already sent to this candidate.');
+    } else {
+      req.flash('error', `Email retry failed: ${emailOutcome.failureReason || 'SMTP error'}`);
+    }
+    return safeRedirect(req, res, `/admin/exam-results/exam/${id}`);
   } catch (err) {
     return next(err);
   }
