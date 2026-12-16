@@ -257,8 +257,62 @@ exports.evaluate = async (req, res) => {
     const percentage = Math.round((rawMarks / totalAvailableMarks) * 10000) / 100;
     const feedback = String(req.body.feedback || '').trim();
 
+    const adminId = req.session?.userId || req.session?.adminId || (req.user ? req.user._id : null);
+    const existingResult = await ExamResult.findOne({ attemptId: attempt._id });
+
     let examResult;
-    try {
+    let isReevaluation = false;
+    let prevIsPassed = false;
+    let marksChanged = true;
+    let materiallyChanged = true;
+
+    if (existingResult && existingResult.resultStatus === 'finalized') {
+      isReevaluation = true;
+      prevIsPassed = Boolean(existingResult.isPassed);
+      const prevMarks = Number(existingResult.obtainedMarks);
+      const prevFeedback = String(existingResult.feedback || '').trim();
+      marksChanged = prevMarks !== rawMarks;
+      materiallyChanged = marksChanged || prevFeedback !== feedback;
+
+      if (materiallyChanged) {
+        existingResult.evaluationHistory = existingResult.evaluationHistory || [];
+        existingResult.evaluationHistory.push({
+          previousMarks: prevMarks,
+          previousFeedback: prevFeedback,
+          evaluatedBy: existingResult.evaluatedBy || null,
+          evaluatedAt: existingResult.finalizedAt || existingResult.updatedAt || null,
+          revisedMarks: rawMarks,
+          revisedFeedback: feedback,
+          revisedBy: adminId,
+          revisedAt: new Date(),
+        });
+      }
+
+      existingResult.examinationId = exam._id;
+      existingResult.studentId = attempt.studentId._id;
+      existingResult.attemptNumber = attempt.attemptNumber;
+      existingResult.obtainedMarks = rawMarks;
+      existingResult.totalAvailableMarks = totalAvailableMarks;
+      existingResult.percentage = percentage;
+      existingResult.isPassed = isPassed;
+      existingResult.pendingManualCount = 0;
+      existingResult.finalizedAt = new Date();
+      existingResult.feedback = feedback;
+      existingResult.evaluatedBy = adminId;
+      try {
+        examResult = await existingResult.save();
+      } catch (saveErr) {
+        if (saveErr && saveErr.name === 'VersionError') {
+          const conflictMsg = 'This practical evaluation was updated concurrently by another admin. Please refresh and try again.';
+          if (req.xhr || req.headers.accept?.includes('application/json')) {
+            return res.status(409).json({ success: false, message: conflictMsg });
+          }
+          req.flash('error', conflictMsg);
+          return safeRedirect(req, res, `/admin/practical-submissions/${attemptId}`);
+        }
+        throw saveErr;
+      }
+    } else {
       examResult = await ExamResult.findOneAndUpdate(
         { attemptId: attempt._id, resultStatus: { $ne: 'finalized' } },
         {
@@ -274,34 +328,76 @@ exports.evaluate = async (req, res) => {
             resultStatus: 'finalized',
             finalizedAt: new Date(),
             feedback,
-            evaluatedBy: req.user ? req.user._id : null,
+            evaluatedBy: adminId,
           },
         },
         { upsert: true, new: true, setDefaultsOnInsert: true }
       );
-    } catch (upsertErr) {
-      if (upsertErr && upsertErr.code === 11000) {
-        examResult = null;
-      } else {
-        throw upsertErr;
-      }
-    }
-
-    if (!examResult) {
-      const conflictMsg = 'This practical submission has already been evaluated and finalized.';
-      if (req.xhr || req.headers.accept?.includes('application/json')) {
-        return res.status(409).json({ success: false, message: conflictMsg });
-      }
-      req.flash('error', conflictMsg);
-      return safeRedirect(req, res, `/admin/practical-submissions/${attemptId}`);
     }
 
     await assessmentProgressService.syncProgressFromResult(examResult);
 
-    // Send Practical PASS email ONLY when evaluated as PASS (non-blocking; never sent on FAIL)
+    // If a re-evaluation changes the latest Practical attempt from PASS to FAIL,
+    // revoke practicalStatus and Live eligibility (when no Live session exists yet).
+    if (isReevaluation && !isPassed && exam.courseId) {
+      const CourseAssessmentProgress = require('../../models/CourseAssessmentProgress');
+      const LiveExaminationSession = require('../../models/LiveExaminationSession');
+      const hasLiveSession = await LiveExaminationSession.exists({
+        studentId: attempt.studentId._id,
+        courseId: exam.courseId,
+      });
+      const progressUpdate = {
+        practicalStatus: 'failed',
+        practicalMarks: rawMarks,
+      };
+      if (!hasLiveSession) {
+        progressUpdate.liveStatus = 'locked';
+      }
+      await CourseAssessmentProgress.updateOne(
+        { studentId: attempt.studentId._id, courseId: exam.courseId, practicalAttemptId: attempt._id },
+        { $set: progressUpdate }
+      );
+    }
+
+    // Send Practical PASS email when evaluated as PASS (never on feedback-only changes)
     let emailOutcome = { attempted: false, sent: false, status: 'not_applicable' };
-    if (isPassed) {
+    if (isPassed && (!isReevaluation || (marksChanged && !prevIsPassed))) {
       emailOutcome = await practicalNotificationService.dispatchPracticalPassEmail(examResult._id);
+    } else if (isReevaluation && prevIsPassed && !isPassed && marksChanged) {
+      // PASS -> FAIL correction notification (deduplicated)
+      const currentCorrectionStatus = examResult.practicalCorrectionEmail?.status || 'not_applicable';
+      if (currentCorrectionStatus !== 'sent') {
+        const emailService = require('../../services/email.service');
+        const recipient = attempt.studentId?.email || '';
+        examResult.practicalCorrectionEmail = {
+          status: 'pending',
+          sentAt: null,
+          recipient,
+          failureReason: '',
+          lastAttemptAt: new Date(),
+        };
+        await examResult.save();
+
+        try {
+          await emailService.sendPracticalCorrectionEmail({
+            to: recipient,
+            studentName: attempt.studentId?.fullName || 'Student',
+            courseName: exam.title,
+            obtainedMarks: rawMarks,
+            totalMarks: totalAvailableMarks,
+            passingMarks,
+          });
+          examResult.practicalCorrectionEmail.status = 'sent';
+          examResult.practicalCorrectionEmail.sentAt = new Date();
+          examResult.practicalCorrectionEmail.failureReason = '';
+          emailOutcome = { attempted: true, sent: true, status: 'sent' };
+        } catch (emailErr) {
+          examResult.practicalCorrectionEmail.status = 'failed';
+          examResult.practicalCorrectionEmail.failureReason = emailErr.message || 'SMTP error';
+          emailOutcome = { attempted: true, sent: false, status: 'failed', failureReason: emailErr.message };
+        }
+        await examResult.save();
+      }
     }
 
     if (req.xhr || req.headers.accept?.includes('application/json')) {
@@ -874,6 +970,66 @@ exports.reorderTasks = async (req, res, next) => {
       return res.json({ success: true, tasks: updated });
     }
     return safeRedirect(req, res, `/admin/practical-examinations/${id}/tasks`);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * POST /admin/practical-submissions/:attemptId/retry-correction-email
+ */
+exports.retryCorrectionEmail = async (req, res, next) => {
+  try {
+    const { attemptId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(attemptId)) {
+      return res.status(400).json({ success: false, message: 'Invalid attempt ID.' });
+    }
+
+    const examResult = await ExamResult.findOne({ attemptId });
+    if (!examResult || examResult.isPassed) {
+      return res.status(400).json({ success: false, message: 'Correction email is only applicable for failed practical results.' });
+    }
+
+    if (examResult.practicalCorrectionEmail?.status === 'sent') {
+      return res.status(200).json({ success: true, alreadySent: true, emailStatus: 'sent' });
+    }
+
+    const attempt = await ExamAttempt.findById(attemptId).populate('studentId', 'fullName email').populate('examinationId', 'title passingMarks totalMarks').lean();
+    if (!attempt || !attempt.studentId || !attempt.examinationId) {
+      return res.status(404).json({ success: false, message: 'Attempt or student not found.' });
+    }
+
+    const emailService = require('../../services/email.service');
+    const recipient = attempt.studentId.email || '';
+    examResult.practicalCorrectionEmail = {
+      status: 'pending',
+      sentAt: null,
+      recipient,
+      failureReason: '',
+      lastAttemptAt: new Date(),
+    };
+    await examResult.save();
+
+    try {
+      await emailService.sendPracticalCorrectionEmail({
+        to: recipient,
+        studentName: attempt.studentId.fullName || 'Student',
+        courseName: attempt.examinationId.title,
+        obtainedMarks: examResult.obtainedMarks,
+        totalMarks: examResult.totalAvailableMarks || attempt.examinationId.totalMarks || 30,
+        passingMarks: attempt.examinationId.passingMarks || 15,
+      });
+      examResult.practicalCorrectionEmail.status = 'sent';
+      examResult.practicalCorrectionEmail.sentAt = new Date();
+      examResult.practicalCorrectionEmail.failureReason = '';
+      await examResult.save();
+      return res.status(200).json({ success: true, emailStatus: 'sent' });
+    } catch (err) {
+      examResult.practicalCorrectionEmail.status = 'failed';
+      examResult.practicalCorrectionEmail.failureReason = err.message || 'SMTP error';
+      await examResult.save();
+      return res.status(200).json({ success: false, emailStatus: 'failed', failureReason: err.message });
+    }
   } catch (err) {
     return next(err);
   }

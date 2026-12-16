@@ -157,6 +157,7 @@ router.post('/practical-examinations/:id/tasks/:taskId/delete', practicalCtrl.de
 router.get('/practical-submissions', practicalCtrl.index);
 router.get('/practical-submissions/:attemptId', practicalCtrl.show);
 router.post('/practical-submissions/:attemptId/evaluate', practicalCtrl.evaluate);
+router.post('/practical-submissions/:attemptId/retry-correction-email', practicalCtrl.retryCorrectionEmail);
 
 // Stage 3: Live Examinations
 router.get('/live-examinations', liveCtrl.index);

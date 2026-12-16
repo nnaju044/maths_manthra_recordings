@@ -84,6 +84,29 @@ const examResultSchema = new mongoose.Schema(
       ref: 'User',
       default: null,
     },
+    evaluationHistory: [
+      {
+        previousMarks: { type: Number, required: true },
+        previousFeedback: { type: String, default: '' },
+        evaluatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+        evaluatedAt: { type: Date, default: null },
+        revisedMarks: { type: Number, required: true },
+        revisedFeedback: { type: String, default: '' },
+        revisedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+        revisedAt: { type: Date, default: Date.now },
+      },
+    ],
+    practicalCorrectionEmail: {
+      status: {
+        type: String,
+        enum: ['not_applicable', 'pending', 'sent', 'failed'],
+        default: 'not_applicable',
+      },
+      sentAt: { type: Date, default: null },
+      recipient: { type: String, default: '' },
+      failureReason: { type: String, default: '' },
+      lastAttemptAt: { type: Date, default: null },
+    },
     publishedAt: {
       type: Date,
       default: null,
@@ -124,6 +147,7 @@ const examResultSchema = new mongoose.Schema(
   },
   {
     timestamps: true,
+    optimisticConcurrency: true,
   }
 );
 

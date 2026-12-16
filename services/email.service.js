@@ -883,9 +883,47 @@ async function sendCourseCompletionDocumentsEmail({ to, studentName, courseName,
   return info;
 }
 
+async function sendPracticalCorrectionEmail({ to, studentName, courseName, obtainedMarks, totalMarks, passingMarks }) {
+  const transporter = getTransporter();
+  if (!transporter) {
+    throw new Error('SMTP is not configured. Cannot send practical correction email.');
+  }
+  const from = resolveSender();
+  const safeName = escapeHtml(studentName || 'Student');
+  const safeCourse = escapeHtml(courseName || 'Course');
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #1f2937;">
+      <h2 style="color: #dc3545;">Practical Examination Result Updated</h2>
+      <p>Dear ${safeName},</p>
+      <p>Your Practical examination result for <strong>${safeCourse}</strong> has been revised after re-evaluation.</p>
+      <ul>
+        <li><strong>Revised Marks:</strong> ${obtainedMarks} / ${totalMarks}</li>
+        <li><strong>Passing Threshold:</strong> ${passingMarks} / ${totalMarks}</li>
+        <li><strong>Current Result:</strong> NOT PASSED (FAIL)</li>
+      </ul>
+      <p>Please contact your instructor or administrator for further guidance.</p>
+      <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 24px 0;" />
+      <p style="font-size: 12px; color: #6b7280;">Maths Manthra</p>
+    </div>
+  `;
+
+  const info = await transporter.sendMail({
+    from,
+    to,
+    subject: 'Practical Examination Result Updated',
+    text: `Dear ${studentName || 'Student'}, your Practical examination result for ${courseName || 'your course'} has been revised. Revised Marks: ${obtainedMarks}/${totalMarks}. Passing Threshold: ${passingMarks}/${totalMarks}. Current Result: FAIL.`,
+    html,
+  });
+
+  console.log(`[EMAIL] Practical correction email accepted for ${maskEmail(to)} — MessageId: ${info.messageId || 'n/a'}`);
+  return info;
+}
+
 module.exports = {
   sendOTPEmail,
   sendPracticalPassEmail,
+  sendPracticalCorrectionEmail,
   sendPracticalResultEmail,
   sendLiveScheduleEmail,
   sendLiveResultEmail,
