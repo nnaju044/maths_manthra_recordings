@@ -157,7 +157,7 @@ async function checkStageEligibility(studentId, exam) {
     }
     return {
       eligible: false,
-      reason: `You must pass the Theory Examination with at least ${THEORY_PASS_PERCENTAGE}% before accessing the Practical Examination.`,
+      reason: 'You must pass the Theory examination before attending the Practical examination. Please complete the Theory examination first.',
     };
   }
 
