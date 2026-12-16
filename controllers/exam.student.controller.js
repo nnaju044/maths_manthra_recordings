@@ -1514,7 +1514,11 @@ exports.showLiveStatus = async (req, res, next) => {
     const LiveExaminationSession = require('../models/LiveExaminationSession');
     const CourseAssessmentProgress = require('../models/CourseAssessmentProgress');
 
-    const studentId = req.examStudent._id;
+    const sessionStudent = req.examStudent || req.session?.examStudent;
+    const studentId = sessionStudent?._id || sessionStudent?.studentId;
+    if (!studentId) {
+      return res.redirect('/exams/login');
+    }
     const [progressList, sessions] = await Promise.all([
       CourseAssessmentProgress.find({ studentId })
         .populate('courseId', 'title slug')
@@ -1532,7 +1536,7 @@ exports.showLiveStatus = async (req, res, next) => {
 
     return res.render('exams/live-status', {
       title: 'My Live Examination Status',
-      student: req.examStudent,
+      student: sessionStudent,
       progressList,
       sessions,
     });
@@ -1550,20 +1554,27 @@ exports.downloadAssessmentCertificatePdf = async (req, res, next) => {
     const CourseAssessmentProgress = require('../models/CourseAssessmentProgress');
     const { generateAssessmentCertificatePdf } = require('../services/assessmentPdf.service');
 
+    const sessionStudent = req.examStudent || req.session?.examStudent;
+    const studentId = sessionStudent?._id || sessionStudent?.studentId;
+    if (!studentId) {
+      return res.status(401).json({ success: false, message: 'Authentication required.' });
+    }
+
     const { courseId } = req.params;
     if (!mongoose.Types.ObjectId.isValid(courseId)) {
       return res.status(400).json({ success: false, message: 'Invalid courseId.' });
     }
 
-    const progress = await CourseAssessmentProgress.findOne({
-      studentId: req.examStudent._id,
-      courseId,
-    })
-      .populate('courseId', 'title')
-      .lean();
+    const [progress, studentDoc] = await Promise.all([
+      CourseAssessmentProgress.findOne({ studentId, courseId })
+        .populate('courseId', 'title')
+        .lean(),
+      CertificateStudent.findById(studentId).select('fullName name').lean(),
+    ]);
 
     if (
       !progress ||
+      String(progress.studentId) !== String(studentId) ||
       progress.theoryStatus !== 'passed' ||
       progress.practicalStatus !== 'passed' ||
       progress.liveStatus !== 'passed'
@@ -1576,7 +1587,7 @@ exports.downloadAssessmentCertificatePdf = async (req, res, next) => {
     }
 
     const pdfBuffer = await generateAssessmentCertificatePdf({
-      studentName: req.examStudent.fullName,
+      studentName: studentDoc?.fullName || studentDoc?.name || sessionStudent.fullName,
       courseTitle: progress.courseId?.title || 'Course',
       certificateTitle: 'CERTIFICATE OF COMPLETION',
       completionDate: progress.certificateApprovedAt || progress.liveEndedAt || new Date(),
@@ -1603,20 +1614,27 @@ exports.downloadProgressCardPdf = async (req, res, next) => {
     const LiveExaminationSession = require('../models/LiveExaminationSession');
     const { generateProgressCardPdf } = require('../services/assessmentPdf.service');
 
+    const sessionStudent = req.examStudent || req.session?.examStudent;
+    const studentId = sessionStudent?._id || sessionStudent?.studentId;
+    if (!studentId) {
+      return res.status(401).json({ success: false, message: 'Authentication required.' });
+    }
+
     const { courseId } = req.params;
     if (!mongoose.Types.ObjectId.isValid(courseId)) {
       return res.status(400).json({ success: false, message: 'Invalid courseId.' });
     }
 
-    const progress = await CourseAssessmentProgress.findOne({
-      studentId: req.examStudent._id,
-      courseId,
-    })
-      .populate('courseId', 'title')
-      .lean();
+    const [progress, studentDoc] = await Promise.all([
+      CourseAssessmentProgress.findOne({ studentId, courseId })
+        .populate('courseId', 'title')
+        .lean(),
+      CertificateStudent.findById(studentId).select('fullName name studentId certificateNumber').lean(),
+    ]);
 
     if (
       !progress ||
+      String(progress.studentId) !== String(studentId) ||
       progress.theoryStatus !== 'passed' ||
       progress.practicalStatus !== 'passed' ||
       progress.liveStatus !== 'passed'
@@ -1633,7 +1651,7 @@ exports.downloadProgressCardPdf = async (req, res, next) => {
         ? ExamResult.findOne({ attemptId: progress.practicalAttemptId }).lean()
         : null,
       LiveExaminationSession.findOne({
-        studentId: req.examStudent._id,
+        studentId,
         courseId,
         resultStatus: 'passed',
       })
@@ -1642,8 +1660,8 @@ exports.downloadProgressCardPdf = async (req, res, next) => {
     ]);
 
     const pdfBuffer = await generateProgressCardPdf({
-      studentName: req.examStudent.fullName,
-      studentIdCode: req.examStudent.studentId || '',
+      studentName: studentDoc?.fullName || studentDoc?.name || sessionStudent.fullName,
+      studentIdCode: studentDoc?.studentId || studentDoc?.certificateNumber || sessionStudent.officialStudentId || '',
       courseTitle: progress.courseId?.title || 'Course',
       theory: {
         marks: progress.theoryMarks,

@@ -17,11 +17,12 @@
             <th>Live (50)</th>
             <th>Certificate</th>
             <th>Progress Card</th>
+            <th>Notify Student</th>
           </tr>
         </thead>
         <tbody>
           <% if (!records || records.length === 0) { %>
-            <tr><td colspan="7" class="text-center text-muted py-4">No students have completed all three stages yet.</td></tr>
+            <tr><td colspan="8" class="text-center text-muted py-4">No students have completed all three stages yet.</td></tr>
           <% } else { %>
             <% records.forEach((r) => { %>
               <tr>
@@ -48,6 +49,15 @@
                       <%= r.progressCardApproved ? 'Approved (Revoke)' : 'Approve Progress Card' %>
                     </button>
                   </form>
+                </td>
+                <td>
+                  <% if (r.certificateApproved || r.progressCardApproved) { %>
+                    <form method="POST" action="/admin/certifications/<%= r._id %>/notify-documents" class="d-inline">
+                      <button type="submit" class="btn btn-sm btn-outline-dark">Send Document Links</button>
+                    </form>
+                  <% } else { %>
+                    <span class="text-muted small">Awaiting approval</span>
+                  <% } %>
                 </td>
               </tr>
             <% }) %>

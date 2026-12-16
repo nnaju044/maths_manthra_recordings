@@ -68,6 +68,42 @@ const liveExaminationSessionSchema = new mongoose.Schema(
       enum: ['scheduled', 'cancelled', 'passed', 'failed'],
       default: 'scheduled',
     },
+    finalResultEmail: {
+      status: {
+        type: String,
+        enum: ['not_applicable', 'pending', 'sent', 'failed'],
+        default: 'not_applicable',
+        index: true,
+      },
+      outcomeSnapshot: {
+        type: String,
+        enum: ['', 'passed', 'failed', 'absent'],
+        default: '',
+      },
+      includedCertificateLink: { type: Boolean, default: false },
+      includedProgressCardLink: { type: Boolean, default: false },
+      recipient: { type: String, default: '', trim: true },
+      sentAt: { type: Date, default: null },
+      lastAttemptAt: { type: Date, default: null },
+      attemptsCount: { type: Number, default: 0 },
+      failureReason: { type: String, default: '' },
+      messageId: { type: String, default: '' },
+    },
+    documentLinksEmail: {
+      status: {
+        type: String,
+        enum: ['not_applicable', 'pending', 'sent', 'failed'],
+        default: 'not_applicable',
+      },
+      certificateLinkSent: { type: Boolean, default: false },
+      progressCardLinkSent: { type: Boolean, default: false },
+      recipient: { type: String, default: '', trim: true },
+      sentAt: { type: Date, default: null },
+      lastAttemptAt: { type: Date, default: null },
+      attemptsCount: { type: Number, default: 0 },
+      failureReason: { type: String, default: '' },
+      messageId: { type: String, default: '' },
+    },
     auditTrail: [
       {
         action: {

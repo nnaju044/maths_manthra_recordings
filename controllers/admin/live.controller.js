@@ -9,6 +9,7 @@ const Examination = require('../../models/Examination');
 const ExamResult = require('../../models/ExamResult');
 const assessmentProgressService = require('../../services/assessmentProgress.service');
 const emailService = require('../../services/email.service');
+const liveNotificationService = require('../../services/liveNotification.service');
 
 function safeRedirect(req, res, targetUrl) {
   if (res.headersSent) return;
@@ -363,7 +364,11 @@ exports.evaluate = async (req, res, next) => {
       }
     );
 
-    if (updated.studentId?.email) {
+    if (process.env.NODE_ENV !== 'test' || process.env.ENABLE_TEST_EMAIL === 'true') {
+      await liveNotificationService.dispatchFinalLiveResultEmail(updated._id, {
+        baseUrl: liveNotificationService.resolveBaseUrl(req),
+      });
+    } else if (updated.studentId?.email) {
       try {
         await emailService.sendLiveResultEmail(updated.studentId.email, {
           studentName: updated.studentId.fullName,
@@ -549,71 +554,100 @@ exports.evaluateMarkSheet = async (req, res, next) => {
     };
 
     let savedSession = null;
-    if (existingScheduled) {
-      savedSession = await LiveExaminationSession.findOneAndUpdate(
-        { _id: existingScheduled._id, resultStatus: 'scheduled' },
+    try {
+      if (existingScheduled) {
+        savedSession = await LiveExaminationSession.findOneAndUpdate(
+          { _id: existingScheduled._id, resultStatus: 'scheduled' },
+          {
+            $set: {
+              scheduledAt: scheduledAt ? scheduledDate : existingScheduled.scheduledAt,
+              attendanceStatus: validated.attendanceStatus,
+              marks: validated.parsedMarks,
+              passingMarks: validated.passingMarks,
+              feedback: validated.feedback,
+              evaluatedBy: actorId,
+              evaluatedAt: now,
+              actualStartedAt: existingScheduled.actualStartedAt || (validated.attendanceStatus === 'present' ? scheduledDate : null),
+              actualEndedAt: now,
+              resultStatus: validated.resultStatus,
+            },
+            $push: { auditTrail: auditEntry },
+          },
+          { new: true }
+        )
+          .populate('studentId', 'fullName email')
+          .populate('courseId', 'title')
+          .populate('evaluatedBy', 'name email');
+        if (!savedSession) {
+          throw new Error('Live session lock conflict while saving evaluation.');
+        }
+      } else {
+        const created = await LiveExaminationSession.create({
+          studentId,
+          courseId,
+          scheduledAt: scheduledDate,
+          attendanceStatus: validated.attendanceStatus,
+          actualStartedAt: validated.attendanceStatus === 'present' ? scheduledDate : null,
+          actualEndedAt: now,
+          marks: validated.parsedMarks,
+          passingMarks: validated.passingMarks,
+          feedback: validated.feedback,
+          evaluatedBy: actorId,
+          evaluatedAt: now,
+          resultStatus: validated.resultStatus,
+          auditTrail: [auditEntry],
+        });
+        savedSession = await LiveExaminationSession.findById(created._id)
+          .populate('studentId', 'fullName email')
+          .populate('courseId', 'title')
+          .populate('evaluatedBy', 'name email');
+      }
+    } catch (sessionSaveErr) {
+      // Compensate CourseAssessmentProgress rollback so partial state never triggers email or locks retries
+      await CourseAssessmentProgress.updateOne(
+        { _id: progress._id },
         {
           $set: {
-            scheduledAt: scheduledAt ? scheduledDate : existingScheduled.scheduledAt,
-            attendanceStatus: validated.attendanceStatus,
-            marks: validated.parsedMarks,
-            passingMarks: validated.passingMarks,
-            feedback: validated.feedback,
-            evaluatedBy: actorId,
-            evaluatedAt: now,
-            actualStartedAt: existingScheduled.actualStartedAt || (validated.attendanceStatus === 'present' ? scheduledDate : null),
-            actualEndedAt: now,
-            resultStatus: validated.resultStatus,
+            liveStatus: progress.liveStatus,
+            liveMarks: progress.liveMarks ?? null,
+            liveScheduledAt: progress.liveScheduledAt ?? null,
+            liveStartedAt: progress.liveStartedAt ?? null,
+            liveEndedAt: progress.liveEndedAt ?? null,
           },
-          $push: { auditTrail: auditEntry },
-        },
-        { new: true }
-      )
-        .populate('studentId', 'fullName email')
-        .populate('courseId', 'title')
-        .populate('evaluatedBy', 'name email');
-    } else {
-      const created = await LiveExaminationSession.create({
-        studentId,
-        courseId,
-        scheduledAt: scheduledDate,
-        attendanceStatus: validated.attendanceStatus,
-        actualStartedAt: validated.attendanceStatus === 'present' ? scheduledDate : null,
-        actualEndedAt: now,
-        marks: validated.parsedMarks,
-        passingMarks: validated.passingMarks,
-        feedback: validated.feedback,
-        evaluatedBy: actorId,
-        evaluatedAt: now,
-        resultStatus: validated.resultStatus,
-        auditTrail: [auditEntry],
-      });
-      savedSession = await LiveExaminationSession.findById(created._id)
-        .populate('studentId', 'fullName email')
-        .populate('courseId', 'title')
-        .populate('evaluatedBy', 'name email');
+        }
+      ).catch(() => {});
+      if (wantsJson(req)) {
+        return res.status(500).json({ success: false, message: 'Failed to save Live evaluation; changes rolled back.' });
+      }
+      return next(sessionSaveErr);
     }
 
-    if (process.env.NODE_ENV !== 'test' && savedSession?.studentId?.email) {
-      try {
-        await emailService.sendLiveResultEmail(savedSession.studentId.email, {
-          studentName: savedSession.studentId.fullName,
-          courseTitle: savedSession.courseId?.title || 'Course',
-          marks: validated.parsedMarks,
-          totalMarks: 50,
-          passingMarks: validated.passingMarks,
-          isPassed: validated.isPassed,
-          feedback: validated.feedback,
-        });
-      } catch (emailErr) {
-        console.warn('[Live MarkSheet Evaluate] Result email failed (evaluation saved):', emailErr.message);
-      }
-    }
+    const emailOutcome = await liveNotificationService.dispatchFinalLiveResultEmail(savedSession._id, {
+      baseUrl: liveNotificationService.resolveBaseUrl(req),
+    });
+
+    const latestSession = await LiveExaminationSession.findById(savedSession._id)
+      .populate('studentId', 'fullName email')
+      .populate('courseId', 'title')
+      .populate('evaluatedBy', 'name email')
+      .lean();
 
     if (wantsJson(req)) {
-      return res.status(200).json({ success: true, session: savedSession, isPassed: validated.isPassed });
+      return res.status(200).json({
+        success: true,
+        session: latestSession || savedSession,
+        isPassed: validated.isPassed,
+        emailSent: Boolean(emailOutcome.sent),
+        emailStatus: emailOutcome,
+      });
     }
-    req.flash('success', `Live evaluation saved (${validated.parsedMarks}/50 — ${validated.isPassed ? 'PASSED' : 'FAILED'}).`);
+    let flashMsg = `Live evaluation saved (${validated.parsedMarks}/50 — ${validated.isPassed ? 'PASSED' : 'FAILED'}).`;
+    if (emailOutcome.sent) {
+      flashMsg += ' Final assessment result email sent.';
+    } else if (emailOutcome.status === 'failed') {
+      flashMsg += ' Final result email failed; retry from Student Mark Sheet details.';
+    }
+    req.flash('success', flashMsg);
     return safeRedirect(req, res, redirectBack);
   } catch (err) {
     return next(err);
@@ -671,6 +705,11 @@ exports.reEvaluate = async (req, res, next) => {
     const actorName = req.user?.name || 'Admin';
     const reason = String(req.body.correctionReason || validated.feedback || 'Authorized Live marks correction').trim();
 
+    const hasSubstantiveChange =
+      Number(existing.marks ?? -1) !== Number(validated.parsedMarks) ||
+      existing.attendanceStatus !== validated.attendanceStatus ||
+      existing.resultStatus !== validated.resultStatus;
+
     const updated = await LiveExaminationSession.findByIdAndUpdate(
       existing._id,
       {
@@ -684,6 +723,7 @@ exports.reEvaluate = async (req, res, next) => {
           evaluatedAt: now,
           resultStatus: validated.resultStatus,
           actualEndedAt: existing.actualEndedAt || now,
+          ...(hasSubstantiveChange ? { 'finalResultEmail.status': 'not_applicable', 'finalResultEmail.failureReason': '' } : {}),
         },
         $push: {
           auditTrail: {
@@ -707,22 +747,137 @@ exports.reEvaluate = async (req, res, next) => {
       .populate('courseId', 'title')
       .populate('evaluatedBy', 'name email');
 
-    await CourseAssessmentProgress.updateOne(
-      { studentId: existing.studentId, courseId: existing.courseId },
-      {
-        $set: {
-          liveStatus: validated.resultStatus,
-          liveMarks: validated.parsedMarks,
-          liveScheduledAt: scheduledAt,
-          liveEndedAt: now,
-        },
+    try {
+      await CourseAssessmentProgress.updateOne(
+        { studentId: existing.studentId, courseId: existing.courseId },
+        {
+          $set: {
+            liveStatus: validated.resultStatus,
+            liveMarks: validated.parsedMarks,
+            liveScheduledAt: scheduledAt,
+            liveEndedAt: now,
+          },
+        }
+      );
+    } catch (progressErr) {
+      await LiveExaminationSession.updateOne(
+        { _id: existing._id },
+        {
+          $set: {
+            scheduledAt: existing.scheduledAt,
+            attendanceStatus: existing.attendanceStatus,
+            marks: existing.marks,
+            passingMarks: existing.passingMarks,
+            feedback: existing.feedback,
+            evaluatedBy: existing.evaluatedBy,
+            evaluatedAt: existing.evaluatedAt,
+            resultStatus: existing.resultStatus,
+            actualEndedAt: existing.actualEndedAt,
+            ...(hasSubstantiveChange
+              ? {
+                  'finalResultEmail.status': existing.finalResultEmail?.status || 'not_applicable',
+                  'finalResultEmail.failureReason': existing.finalResultEmail?.failureReason || '',
+                }
+              : {}),
+          },
+          $pop: { auditTrail: 1 },
+        }
+      ).catch(() => {});
+      if (wantsJson(req)) {
+        return res.status(500).json({ success: false, message: 'Failed to update assessment progress; correction rolled back.' });
       }
-    );
+      return next(progressErr);
+    }
+
+    let emailOutcome = {
+      attempted: false,
+      sent: false,
+      status: updated?.finalResultEmail?.status || 'not_applicable',
+    };
+    if (hasSubstantiveChange) {
+      emailOutcome = await liveNotificationService.dispatchFinalLiveResultEmail(updated._id, {
+        isCorrection: true,
+        baseUrl: liveNotificationService.resolveBaseUrl(req),
+      });
+    }
+
+    const latestUpdated = await LiveExaminationSession.findById(updated._id)
+      .populate('studentId', 'fullName email')
+      .populate('courseId', 'title')
+      .populate('evaluatedBy', 'name email')
+      .lean();
 
     if (wantsJson(req)) {
-      return res.status(200).json({ success: true, session: updated, isPassed: validated.isPassed });
+      return res.status(200).json({
+        success: true,
+        session: latestUpdated || updated,
+        isPassed: validated.isPassed,
+        emailSent: Boolean(emailOutcome.sent),
+        emailStatus: emailOutcome,
+      });
     }
-    req.flash('success', `Live evaluation corrected (${validated.parsedMarks}/50 — ${validated.isPassed ? 'PASSED' : 'FAILED'}).`);
+    let flashMsg = `Live evaluation corrected (${validated.parsedMarks}/50 — ${validated.isPassed ? 'PASSED' : 'FAILED'}).`;
+    if (emailOutcome.sent) {
+      flashMsg += ' Updated final assessment result email sent.';
+    } else if (emailOutcome.status === 'failed') {
+      flashMsg += ' Notification email failed; retry from Student Mark Sheet details.';
+    }
+    req.flash('success', flashMsg);
+    return safeRedirect(req, res, redirectBack);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * POST /admin/live-examinations/:sessionId/retry-result-email
+ * Retry sending failed Final Assessment Result email without mutating Live marks.
+ */
+exports.retryResultEmail = async (req, res, next) => {
+  const { sessionId } = req.params;
+  const redirectBack = req.body?.redirectTo || '/admin/exam-results?tab=mark-sheet';
+  const sendErr = (statusCode, msg) => {
+    if (wantsJson(req)) return res.status(statusCode).json({ success: false, message: msg });
+    req.flash('error', msg);
+    return safeRedirect(req, res, redirectBack);
+  };
+
+  try {
+    if (!mongoose.Types.ObjectId.isValid(sessionId)) {
+      return sendErr(400, 'Invalid sessionId.');
+    }
+
+    const session = await LiveExaminationSession.findById(sessionId);
+    if (!session || !['passed', 'failed'].includes(session.resultStatus)) {
+      return sendErr(404, 'Finalized Live examination session not found.');
+    }
+
+    const emailOutcome = await liveNotificationService.dispatchFinalLiveResultEmail(session._id, {
+      allowRetry: true,
+      baseUrl: liveNotificationService.resolveBaseUrl(req),
+    });
+    const latest = await LiveExaminationSession.findById(session._id).select('finalResultEmail').lean();
+
+    if (wantsJson(req)) {
+      const ok = Boolean(emailOutcome.sent || emailOutcome.alreadySent);
+      return res.status(ok ? 200 : 502).json({
+        success: ok,
+        message: emailOutcome.sent
+          ? 'Final assessment result email sent successfully.'
+          : emailOutcome.alreadySent
+            ? 'Final assessment result email was already sent.'
+            : emailOutcome.failureReason || 'Failed to send final result email.',
+        notification: latest?.finalResultEmail || emailOutcome,
+      });
+    }
+
+    if (emailOutcome.sent) {
+      req.flash('success', `Final assessment result email sent to ${emailOutcome.recipient}.`);
+    } else if (emailOutcome.alreadySent) {
+      req.flash('info', 'Final assessment result email was already sent.');
+    } else {
+      req.flash('error', `Email retry failed: ${emailOutcome.failureReason || 'SMTP error'}`);
+    }
     return safeRedirect(req, res, redirectBack);
   } catch (err) {
     return next(err);

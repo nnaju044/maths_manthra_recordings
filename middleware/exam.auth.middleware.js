@@ -10,6 +10,7 @@
  */
 const requireExamStudent = (req, res, next) => {
   if (req.session && req.session.examStudent && req.session.examStudent.studentId) {
+    req.examStudent = req.session.examStudent;
     res.locals.examStudent = req.session.examStudent;
     return next();
   }
@@ -29,6 +30,9 @@ const requireExamStudent = (req, res, next) => {
   }
 
   req.flash('error', 'Please log in with your registered email to access examinations.');
+  if (req.session && typeof req.session.save === 'function') {
+    return req.session.save(() => res.redirect('/exams/login'));
+  }
   return res.redirect('/exams/login');
 };
 

@@ -601,12 +601,257 @@ async function sendLiveResultEmail(to, { studentName, courseTitle, marks, totalM
   return result;
 }
 
+/**
+ * Send consolidated Final Assessment Result email (Stage 1 Theory + Stage 2 Practical + Stage 3 Live)
+ * after admin saves/finalizes Stage 3 Live marks.
+ * Certificate / Progress Card download links are included ONLY when all 3 stages pass AND
+ * the specific document is independently approved.
+ */
+async function sendFinalAssessmentResultEmail(
+  to,
+  {
+    studentName,
+    courseTitle = 'Course',
+    theory = {},
+    practical = {},
+    live = {},
+    totalDisplay = 'Total unavailable',
+    overallStatus = 'Failed',
+    allStagesPassed = false,
+    isCorrection = false,
+    certificateApproved = false,
+    certificateUrl = null,
+    progressCardApproved = false,
+    progressCardUrl = null,
+  }
+) {
+  const from = resolveSender(process.env.SMTP_USER);
+  const appName = (process.env.APP_NAME || 'Maths Manthra').trim();
+  const safeName = String(studentName || 'Student').trim();
+  const safeCourse = String(courseTitle || 'Course').trim();
+
+  const theoryLine = `${theory.marksDisplay || 'N/A'} (${theory.statusLabel || 'N/A'})`;
+  const practicalLine = `${practical.marksDisplay || 'N/A'} (${practical.statusLabel || 'N/A'})`;
+  const isAbsent = live.attendanceStatus === 'absent';
+  const liveLine = isAbsent
+    ? `Absent (${live.marks ?? 0} / ${live.maxMarks || 50} — Failed)`
+    : `${live.marksDisplay || 'N/A'} (${live.statusLabel || 'N/A'})`;
+
+  const prefix = isCorrection ? '[Updated] ' : '';
+  const subject = allStagesPassed
+    ? `${prefix}Final Examination Result: Completed — ${safeCourse} | ${appName}`
+    : `${prefix}Final Examination Result — ${safeCourse} | ${appName}`;
+
+  const docLinesText = [];
+  const docItemsHtml = [];
+
+  if (allStagesPassed) {
+    if (certificateApproved && certificateUrl) {
+      docLinesText.push(`Download Course Certificate: ${certificateUrl}`);
+      docItemsHtml.push(
+        `<p style="margin:8px 0;"><a href="${escapeHtml(certificateUrl)}" style="display:inline-block;background:#0f766e;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-weight:600;">Download Course Certificate (PDF)</a></p>`
+      );
+    } else {
+      docLinesText.push('Course Certificate: Awaiting management approval.');
+      docItemsHtml.push(
+        `<p style="margin:6px 0;color:#475569;font-size:13px;"><strong>Course Certificate:</strong> Awaiting management approval.</p>`
+      );
+    }
+
+    if (progressCardApproved && progressCardUrl) {
+      docLinesText.push(`Download Progress Card: ${progressCardUrl}`);
+      docItemsHtml.push(
+        `<p style="margin:8px 0;"><a href="${escapeHtml(progressCardUrl)}" style="display:inline-block;background:#1d4ed8;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-weight:600;">Download Progress Card (PDF)</a></p>`
+      );
+    } else {
+      docLinesText.push('Progress Card: Awaiting management approval.');
+      docItemsHtml.push(
+        `<p style="margin:6px 0;color:#475569;font-size:13px;"><strong>Progress Card:</strong> Awaiting management approval.</p>`
+      );
+    }
+  } else {
+    const failNote = isAbsent
+      ? 'You were marked Absent for the Live Examination and did not pass the overall assessment.'
+      : 'You did not meet all stage passing requirements for course completion.';
+    docLinesText.push(failNote);
+    docItemsHtml.push(`<p style="margin:8px 0;color:#991b1b;font-size:14px;">${escapeHtml(failNote)}</p>`);
+  }
+
+  const text = [
+    `Dear ${safeName},`,
+    '',
+    isCorrection
+      ? `Your final assessment record for "${safeCourse}" has been updated after authorized review.`
+      : `Your Stage 3 Live Examination and overall assessment for "${safeCourse}" have been finalized.`,
+    '',
+    'Stage-Wise Marks Summary:',
+    `- Stage 1 (Theory / 20): ${theoryLine}`,
+    `- Stage 2 (Latest Practical / 30): ${practicalLine}`,
+    practical.feedback ? `  Practical Feedback: ${practical.feedback}` : '',
+    `- Stage 3 (Live / 50): ${liveLine}`,
+    live.feedback ? `  Live Feedback: ${live.feedback}` : '',
+    `Total Marks (Out of 100): ${totalDisplay}`,
+    `Overall Completion Status: ${overallStatus}`,
+    '',
+    ...docLinesText,
+    '',
+    allStagesPassed && (certificateApproved || progressCardApproved)
+      ? 'Note: Sign in with your registered student email to download your approved documents.'
+      : '',
+    `— ${appName} / Eduvibe Academy`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const headerBg = allStagesPassed ? 'linear-gradient(135deg,#0f766e 0%,#1d4ed8 100%)' : 'linear-gradient(135deg,#334155 0%,#475569 100%)';
+  const html = `
+    <!DOCTYPE html>
+    <html lang="en">
+    <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
+    <body style="margin:0;padding:0;background:#f4f6f8;font-family:'Segoe UI',Tahoma,Geneva,Verdana,sans-serif;">
+      <div style="max-width:600px;margin:28px auto;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 4px 20px rgba(0,0,0,0.08);">
+        <div style="background:${headerBg};padding:26px 24px;text-align:center;">
+          <h1 style="color:#ffffff;font-size:21px;margin:0;font-weight:700;">${escapeHtml(appName)} / Eduvibe</h1>
+          <p style="color:rgba(255,255,255,0.9);font-size:13px;margin:6px 0 0;">Final Examination Result Summary</p>
+        </div>
+        <div style="padding:26px 24px;color:#1e293b;font-size:14px;line-height:1.6;">
+          <p style="margin:0 0 12px;">Dear <strong>${escapeHtml(safeName)}</strong>,</p>
+          <p style="margin:0 0 16px;">
+            ${isCorrection
+              ? `Your final assessment results for <strong>${escapeHtml(safeCourse)}</strong> have been updated:`
+              : `Your Stage 3 Live Examination and final assessment results for <strong>${escapeHtml(safeCourse)}</strong> are now available:`}
+          </p>
+          <table style="width:100%;border-collapse:collapse;margin-bottom:16px;font-size:13px;">
+            <thead>
+              <tr style="background:#f8fafc;border-bottom:2px solid #e2e8f0;text-align:left;">
+                <th style="padding:8px 10px;">Stage</th>
+                <th style="padding:8px 10px;">Marks</th>
+                <th style="padding:8px 10px;">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr style="border-bottom:1px solid #e2e8f0;">
+                <td style="padding:8px 10px;">Theory (Max 20)</td>
+                <td style="padding:8px 10px;">${escapeHtml(theory.marksDisplay || 'N/A')}</td>
+                <td style="padding:8px 10px;"><strong>${escapeHtml(theory.statusLabel || 'N/A')}</strong></td>
+              </tr>
+              <tr style="border-bottom:1px solid #e2e8f0;">
+                <td style="padding:8px 10px;">Latest Practical (Max 30)</td>
+                <td style="padding:8px 10px;">${escapeHtml(practical.marksDisplay || 'N/A')}</td>
+                <td style="padding:8px 10px;"><strong>${escapeHtml(practical.statusLabel || 'N/A')}</strong></td>
+              </tr>
+              <tr style="border-bottom:1px solid #e2e8f0;">
+                <td style="padding:8px 10px;">Live (Max 50)</td>
+                <td style="padding:8px 10px;">${escapeHtml(isAbsent ? `Absent (${live.marks ?? 0} / 50)` : (live.marksDisplay || 'N/A'))}</td>
+                <td style="padding:8px 10px;"><strong>${escapeHtml(live.statusLabel || 'N/A')}</strong></td>
+              </tr>
+              <tr style="background:#f8fafc;">
+                <td style="padding:10px;font-weight:700;">Total (Out of 100)</td>
+                <td style="padding:10px;font-weight:700;">${escapeHtml(totalDisplay)}</td>
+                <td style="padding:10px;font-weight:700;">${escapeHtml(overallStatus)}</td>
+              </tr>
+            </tbody>
+          </table>
+          ${practical.feedback ? `<p style="margin:0 0 8px;font-size:13px;"><strong>Practical Feedback:</strong> ${escapeHtml(practical.feedback)}</p>` : ''}
+          ${live.feedback ? `<p style="margin:0 0 12px;font-size:13px;"><strong>Live Feedback:</strong> ${escapeHtml(live.feedback)}</p>` : ''}
+          <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:14px 16px;margin-top:12px;">
+            <div style="font-weight:700;margin-bottom:6px;">Certification &amp; Documents</div>
+            ${docItemsHtml.join('')}
+            ${allStagesPassed && (certificateApproved || progressCardApproved)
+              ? '<p style="margin:8px 0 0;color:#64748b;font-size:12px;">Sign in with your registered student email to download approved documents securely.</p>'
+              : ''}
+          </div>
+          <p style="margin:18px 0 0;color:#475569;font-size:13px;">Best regards,<br><strong>${escapeHtml(appName)} &mdash; Eduvibe Academy</strong></p>
+        </div>
+      </div>
+    </body>
+    </html>
+  `;
+
+  const mailOptions = { from, to, subject, text, html };
+  const result = await dispatchAndVerifyMail(mailOptions, to);
+  console.log(`[EMAIL] Final assessment result notification accepted for ${maskEmail(to)} — MessageId: ${result.messageId || 'n/a'}`);
+  return result;
+}
+
+/**
+ * Send follow-up email notifying student when Certificate and/or Progress Card are approved later.
+ * Never resends duplicate final result marks email; sends only links to approved documents.
+ */
+async function sendApprovedDocumentsEmail(
+  to,
+  {
+    studentName,
+    courseTitle = 'Course',
+    certificateApproved = false,
+    certificateUrl = null,
+    progressCardApproved = false,
+    progressCardUrl = null,
+  }
+) {
+  const from = resolveSender(process.env.SMTP_USER);
+  const appName = (process.env.APP_NAME || 'Maths Manthra').trim();
+  const safeName = String(studentName || 'Student').trim();
+  const safeCourse = String(courseTitle || 'Course').trim();
+
+  const textLinks = [];
+  const htmlLinks = [];
+  if (certificateApproved && certificateUrl) {
+    textLinks.push(`Download Certificate (PDF): ${certificateUrl}`);
+    htmlLinks.push(`<p style="margin:8px 0;"><a href="${escapeHtml(certificateUrl)}" style="display:inline-block;background:#0f766e;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-weight:600;">Download Course Certificate (PDF)</a></p>`);
+  }
+  if (progressCardApproved && progressCardUrl) {
+    textLinks.push(`Download Progress Card (PDF): ${progressCardUrl}`);
+    htmlLinks.push(`<p style="margin:8px 0;"><a href="${escapeHtml(progressCardUrl)}" style="display:inline-block;background:#1d4ed8;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-weight:600;">Download Progress Card (PDF)</a></p>`);
+  }
+
+  const subject = `Approved Assessment Documents Ready — ${safeCourse} | ${appName}`;
+  const text = [
+    `Dear ${safeName},`,
+    '',
+    `Your approved assessment documents for "${safeCourse}" are now ready for download:`,
+    ...textLinks,
+    '',
+    'Please sign in using your registered student email to download your documents.',
+    '',
+    `— ${appName} / Eduvibe Academy`,
+  ].join('\n');
+
+  const html = `
+    <!DOCTYPE html>
+    <html lang="en">
+    <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
+    <body style="margin:0;padding:0;background:#f4f6f8;font-family:'Segoe UI',Tahoma,Geneva,Verdana,sans-serif;">
+      <div style="max-width:560px;margin:28px auto;background:#ffffff;border-radius:12px;overflow:hidden;box-shadow:0 4px 20px rgba(0,0,0,0.08);">
+        <div style="background:linear-gradient(135deg,#0f766e 0%,#1d4ed8 100%);padding:24px;text-align:center;">
+          <h1 style="color:#ffffff;font-size:20px;margin:0;font-weight:700;">${escapeHtml(appName)} / Eduvibe</h1>
+          <p style="color:rgba(255,255,255,0.9);font-size:13px;margin:6px 0 0;">Approved Documents Ready</p>
+        </div>
+        <div style="padding:24px;color:#1e293b;font-size:14px;line-height:1.6;">
+          <p style="margin:0 0 12px;">Dear <strong>${escapeHtml(safeName)}</strong>,</p>
+          <p style="margin:0 0 16px;">Your management-approved documents for <strong>${escapeHtml(safeCourse)}</strong> are now available for download:</p>
+          ${htmlLinks.join('')}
+          <p style="margin:12px 0 0;color:#64748b;font-size:12px;">Sign in using your registered student email to download approved documents securely.</p>
+          <p style="margin:18px 0 0;color:#475569;font-size:13px;">Best regards,<br><strong>${escapeHtml(appName)} &mdash; Eduvibe Academy</strong></p>
+        </div>
+      </div>
+    </body>
+    </html>
+  `;
+
+  const result = await dispatchAndVerifyMail({ from, to, subject, text, html }, to);
+  console.log(`[EMAIL] Approved documents notification accepted for ${maskEmail(to)} — MessageId: ${result.messageId || 'n/a'}`);
+  return result;
+}
+
 module.exports = {
   sendOTPEmail,
   sendPracticalPassEmail,
   sendPracticalResultEmail,
   sendLiveScheduleEmail,
   sendLiveResultEmail,
+  sendFinalAssessmentResultEmail,
+  sendApprovedDocumentsEmail,
   verifyConnection,
   checkSmtpConfig,
   resolveSmtpConfig,

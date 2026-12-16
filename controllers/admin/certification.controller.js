@@ -4,6 +4,19 @@
  */
 const mongoose = require('mongoose');
 const CourseAssessmentProgress = require('../../models/CourseAssessmentProgress');
+const liveNotificationService = require('../../services/liveNotification.service');
+
+function safeRedirect(req, res, targetUrl) {
+  if (res.headersSent) return;
+  if (req.session && typeof req.session.save === 'function') {
+    return req.session.save(() => {
+      if (!res.headersSent) {
+        return res.redirect(303, targetUrl);
+      }
+    });
+  }
+  return res.redirect(303, targetUrl);
+}
 
 function wantsJson(req) {
   return (
@@ -126,6 +139,67 @@ exports.toggleProgressCard = async (req, res, next) => {
       return res.json({ success: true, progress });
     }
     return res.redirect('/admin/certifications');
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * POST /admin/certifications/:progressId/notify-documents
+ * Safely notify candidate of newly/currently approved Certificate and/or Progress Card links
+ * without resending duplicate final result marks emails.
+ */
+exports.notifyApprovedDocuments = async (req, res, next) => {
+  const redirectBack = req.body?.redirectTo || '/admin/certifications';
+  const sendErr = (statusCode, msg) => {
+    if (wantsJson(req)) return res.status(statusCode).json({ success: false, message: msg });
+    req.flash('error', msg);
+    return safeRedirect(req, res, redirectBack);
+  };
+
+  try {
+    const { progressId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(progressId)) {
+      return sendErr(400, 'Invalid progressId.');
+    }
+
+    const progress = await CourseAssessmentProgress.findById(progressId).lean();
+    if (!progress) {
+      return sendErr(404, 'Assessment progress record not found.');
+    }
+    if (!isEligibleForCertification(progress)) {
+      return sendErr(403, 'Student has not passed all three stages.');
+    }
+    if (!progress.certificateApproved && !progress.progressCardApproved) {
+      return sendErr(400, 'Approve at least one document (Certificate or Progress Card) before sending document links.');
+    }
+
+    const emailOutcome = await liveNotificationService.dispatchApprovedDocumentsEmail(progress._id, {
+      baseUrl: liveNotificationService.resolveBaseUrl(req),
+      allowRetry: Boolean(req.body?.retry),
+    });
+
+    if (wantsJson(req)) {
+      const ok = Boolean(emailOutcome.sent || emailOutcome.alreadySent);
+      return res.status(ok ? 200 : 502).json({
+        success: ok,
+        message: emailOutcome.sent
+          ? 'Approved document links email sent.'
+          : emailOutcome.alreadySent
+            ? 'Document links for current approvals were already sent.'
+            : emailOutcome.failureReason || emailOutcome.reason || 'Failed to send document links email.',
+        notification: emailOutcome,
+      });
+    }
+
+    if (emailOutcome.sent) {
+      req.flash('success', `Approved document links sent to ${emailOutcome.recipient}.`);
+    } else if (emailOutcome.alreadySent) {
+      req.flash('info', 'Current approved document links were already sent to this candidate.');
+    } else {
+      req.flash('error', `Could not send document links: ${emailOutcome.failureReason || emailOutcome.reason || 'SMTP error'}`);
+    }
+    return safeRedirect(req, res, redirectBack);
   } catch (err) {
     return next(err);
   }
