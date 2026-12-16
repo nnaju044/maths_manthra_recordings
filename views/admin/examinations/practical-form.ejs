@@ -32,11 +32,11 @@
       </div>
       <div class="col-md-2">
         <label class="form-label fw-semibold">Total Marks</label>
-        <input type="number" class="form-control" value="30" readonly>
+        <input type="number" name="totalMarks" class="form-control" min="1" step="0.5" value="<%= exam ? (exam.totalMarks || 30) : 30 %>" required>
       </div>
       <div class="col-md-2">
-        <label class="form-label fw-semibold">Passing Marks (1-30)</label>
-        <input type="number" name="passingMarks" class="form-control" min="1" max="30" value="<%= exam ? exam.passingMarks : 15 %>" required>
+        <label class="form-label fw-semibold">Passing Marks</label>
+        <input type="number" name="passingMarks" class="form-control" min="1" step="0.5" value="<%= exam ? exam.passingMarks : 15 %>" required>
       </div>
       <div class="col-12">
         <label class="form-label fw-semibold">Description</label>

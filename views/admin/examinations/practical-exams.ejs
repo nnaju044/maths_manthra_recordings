@@ -61,7 +61,7 @@
               </td>
               <td><%= exam.submissionCount || 0 %></td>
               <td class="text-end">
-                <a href="/admin/examinations/<%= exam._id %>/edit" class="btn btn-outline-secondary btn-sm">Edit</a>
+                <a href="/admin/practical-examinations/<%= exam._id %>/edit" class="btn btn-outline-secondary btn-sm">Edit</a>
                 <form method="POST" action="/admin/practical-examinations/<%= exam._id %>/publish" class="d-inline">
                   <input type="hidden" name="status" value="<%= exam.status === 'published' ? 'draft' : 'published' %>">
                   <button type="submit" class="btn btn-sm <%= exam.status === 'published' ? 'btn-outline-warning' : 'btn-outline-success' %>">

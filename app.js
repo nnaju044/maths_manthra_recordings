@@ -133,7 +133,9 @@ const sessionConfig = {
 };
 
 if (mongoUri) {
-  sessionConfig.store = MongoStore.create({ mongoUrl: mongoUri, ttl: 24 * 60 * 60 });
+  const sessionStore = MongoStore.create({ mongoUrl: mongoUri, ttl: 24 * 60 * 60 });
+  sessionConfig.store = sessionStore;
+  app.locals.sessionStore = sessionStore;
 } else {
   console.warn('⚠️  [Session] MONGO_URI / MONGODB_URI is not defined or invalid. Falling back to in-memory session store.');
 }

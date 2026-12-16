@@ -527,6 +527,7 @@ exports.updateExam = async (req, res, next) => {
       practicalInstructions = '',
       submissionEmail = '',
       durationMinutes = 65,
+      totalMarks = 30,
       passingMarks = 15,
     } = req.body;
 
@@ -536,10 +537,24 @@ exports.updateExam = async (req, res, next) => {
       return safeRedirect(req, res, `/admin/practical-examinations/${id}/edit`);
     }
 
+    const parsedDuration = Number(durationMinutes);
+    if (!Number.isFinite(parsedDuration) || parsedDuration <= 0) {
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: 'Duration must be greater than 0.' });
+      req.flash('error', 'Duration must be greater than 0.');
+      return safeRedirect(req, res, `/admin/practical-examinations/${id}/edit`);
+    }
+
+    const parsedTotal = Number(totalMarks);
+    if (!Number.isFinite(parsedTotal) || parsedTotal <= 0) {
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: 'Total marks must be greater than 0.' });
+      req.flash('error', 'Total marks must be greater than 0.');
+      return safeRedirect(req, res, `/admin/practical-examinations/${id}/edit`);
+    }
+
     const parsedPassing = Number(passingMarks);
-    if (!Number.isFinite(parsedPassing) || parsedPassing < 1 || parsedPassing > 30) {
-      if (wantsJson(req)) return res.status(400).json({ success: false, message: 'Passing marks must be between 1 and 30.' });
-      req.flash('error', 'Passing marks must be between 1 and 30.');
+    if (!Number.isFinite(parsedPassing) || parsedPassing < 1 || parsedPassing > parsedTotal) {
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: `Passing marks must be between 1 and ${parsedTotal}.` });
+      req.flash('error', `Passing marks must be between 1 and ${parsedTotal}.`);
       return safeRedirect(req, res, `/admin/practical-examinations/${id}/edit`);
     }
 
@@ -549,8 +564,8 @@ exports.updateExam = async (req, res, next) => {
     exam.practicalInstructions = String(practicalInstructions).trim();
     exam.instructions = String(practicalInstructions).trim() || exam.instructions;
     exam.submissionEmail = String(submissionEmail).trim();
-    exam.durationMinutes = Math.max(1, parseInt(durationMinutes, 10) || 65);
-    exam.totalMarks = 30;
+    exam.durationMinutes = Math.round(parsedDuration);
+    exam.totalMarks = parsedTotal;
     exam.passingMarks = parsedPassing;
     exam.updatedBy = req.user?._id || null;
     await exam.save();
