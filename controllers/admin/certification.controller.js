@@ -14,6 +14,40 @@ function hashDocumentToken(rawToken) {
   return crypto.createHash('sha256').update(String(rawToken)).digest('hex');
 }
 
+// Note: Rotating JWT_SECRET / SESSION_SECRET / DOCUMENT_TOKEN_SECRET will make existing
+// documentAccessTokenEncrypted values undecryptable until the admin regenerates the link.
+function getTokenEncryptionKey() {
+  const secret = process.env.DOCUMENT_TOKEN_SECRET || process.env.JWT_SECRET || process.env.SESSION_SECRET;
+  if (!secret) {
+    throw new Error('Token encryption secret is not configured.');
+  }
+  return crypto.createHash('sha256').update(String(secret)).digest();
+}
+
+function encryptDocumentToken(rawToken) {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getTokenEncryptionKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(String(rawToken), 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+function decryptDocumentToken(payload) {
+  if (!payload || typeof payload !== 'string') return null;
+  const parts = payload.split(':');
+  if (parts.length !== 3) return null;
+  try {
+    const iv = Buffer.from(parts[0], 'hex');
+    const tag = Buffer.from(parts[1], 'hex');
+    const encrypted = Buffer.from(parts[2], 'hex');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', getTokenEncryptionKey(), iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(encrypted), decipher.final()]).toString('utf8');
+  } catch (_) {
+    return null;
+  }
+}
+
 function buildBaseUrl(req) {
   const configured = (process.env.APP_URL || process.env.BASE_URL || '').trim().replace(/\/+$/, '');
   if (configured) return configured;
@@ -281,6 +315,7 @@ exports.releaseDocuments = async (req, res, next) => {
     if (!hasValidToken) {
       rawToken = crypto.randomBytes(32).toString('hex');
       progress.documentAccessTokenHash = hashDocumentToken(rawToken);
+      progress.documentAccessTokenEncrypted = encryptDocumentToken(rawToken);
       progress.documentAccessTokenExpiresAt = new Date(now.getTime() + DOCUMENT_TOKEN_TTL_MS);
       progress.documentAccessTokenRevokedAt = null;
     }
@@ -292,9 +327,13 @@ exports.releaseDocuments = async (req, res, next) => {
     let emailError = '';
     if (emailStatus !== 'sent') {
       if (!rawToken) {
-        // Need a raw token to include in the email link
+        rawToken = decryptDocumentToken(progress.documentAccessTokenEncrypted);
+      }
+      if (!rawToken) {
+        // Fallback if legacy record has no encrypted token
         rawToken = crypto.randomBytes(32).toString('hex');
         progress.documentAccessTokenHash = hashDocumentToken(rawToken);
+        progress.documentAccessTokenEncrypted = encryptDocumentToken(rawToken);
         progress.documentAccessTokenExpiresAt = new Date(now.getTime() + DOCUMENT_TOKEN_TTL_MS);
         progress.documentAccessTokenRevokedAt = null;
       }
@@ -367,17 +406,32 @@ exports.retryReleaseEmail = async (req, res, next) => {
       .populate('courseId', 'title slug');
 
     if (!progress || !progress.certificateApproved || !progress.progressCardApproved) {
-      const msg = 'Documents must be approved before retrying email.';
+      const msg = 'Documents must be approved before resending email.';
       if (wantsJson(req)) return res.status(400).json({ success: false, message: msg });
       req.flash('error', msg);
       return safeRedirect(req, res, '/admin/certifications');
     }
 
+    if (!isEligibleForCertification(progress)) {
+      const msg = 'Student is not eligible for certification documents.';
+      if (wantsJson(req)) return res.status(403).json({ success: false, message: msg });
+      req.flash('error', msg);
+      return safeRedirect(req, res, '/admin/certifications');
+    }
+
     const now = new Date();
-    const rawToken = crypto.randomBytes(32).toString('hex');
-    progress.documentAccessTokenHash = hashDocumentToken(rawToken);
-    progress.documentAccessTokenExpiresAt = new Date(now.getTime() + DOCUMENT_TOKEN_TTL_MS);
-    progress.documentAccessTokenRevokedAt = null;
+    const hasValidToken =
+      progress.documentAccessTokenHash &&
+      !progress.documentAccessTokenRevokedAt &&
+      (!progress.documentAccessTokenExpiresAt || progress.documentAccessTokenExpiresAt > now);
+
+    const rawToken = hasValidToken ? decryptDocumentToken(progress.documentAccessTokenEncrypted) : null;
+    if (!rawToken) {
+      const msg = 'This is an older secure link. Please regenerate the secure link before resending the email.';
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: msg });
+      req.flash('error', msg);
+      return safeRedirect(req, res, '/admin/certifications');
+    }
 
     const recipient = progress.studentId?.email || '';
     const documentsUrl = `${buildBaseUrl(req)}/exams/documents/${rawToken}`;
@@ -443,6 +497,7 @@ exports.regenerateDocumentLink = async (req, res, next) => {
     const now = new Date();
     const rawToken = crypto.randomBytes(32).toString('hex');
     progress.documentAccessTokenHash = hashDocumentToken(rawToken);
+    progress.documentAccessTokenEncrypted = encryptDocumentToken(rawToken);
     progress.documentAccessTokenExpiresAt = new Date(now.getTime() + DOCUMENT_TOKEN_TTL_MS);
     progress.documentAccessTokenRevokedAt = null;
     await progress.save();

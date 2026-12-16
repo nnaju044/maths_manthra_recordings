@@ -189,6 +189,51 @@ async function run() {
         assert.strictEqual(revokedRes.status, 403);
         console.log('  ✔ Test 8 Passed: Invalid (404), expired (403), and revoked (403) tokens rejected.');
 
+        // 9. Legacy record without documentAccessTokenEncrypted -> resend blocked with clear message, hash & expiry preserved
+        const legacyHash = 'a'.repeat(64);
+        const legacyExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+        await CourseAssessmentProgress.updateOne(
+            { _id: eligibleProgress._id },
+            {
+                $set: {
+                    documentAccessTokenHash: legacyHash,
+                    documentAccessTokenEncrypted: null,
+                    documentAccessTokenExpiresAt: legacyExpiry,
+                    documentAccessTokenRevokedAt: null
+                }
+            }
+        );
+        const legacyResend = await fetch(`${baseUrl}/admin/certifications/${eligibleProgress._id}/retry-email`, {
+            method: 'POST',
+            headers: { Cookie: cookie, Accept: 'application/json' }
+        });
+        assert.strictEqual(legacyResend.status, 400);
+        const legacyData = await legacyResend.json();
+        assert.strictEqual(legacyData.message, 'This is an older secure link. Please regenerate the secure link before resending the email.');
+        assert.strictEqual(sentEmails.length, 1, 'No email should be sent for legacy record');
+
+        const afterLegacy = await CourseAssessmentProgress.findById(eligibleProgress._id).lean();
+        assert.strictEqual(afterLegacy.documentAccessTokenHash, legacyHash, 'Hash must remain unchanged');
+        assert.strictEqual(new Date(afterLegacy.documentAccessTokenExpiresAt).getTime(), legacyExpiry.getTime(), 'Expiry must remain unchanged');
+
+        // 10. Regenerate creates new link, resend sends the same link, old link is invalidated
+        const regenRes = await fetch(`${baseUrl}/admin/certifications/${eligibleProgress._id}/regenerate-link`, {
+            method: 'POST',
+            headers: { Cookie: cookie, Accept: 'application/json' }
+        });
+        assert.strictEqual(regenRes.status, 200);
+        const regenData = await regenRes.json();
+        assert.ok(regenData.documentsUrl.includes('/exams/documents/'));
+
+        const resendAfterRegen = await fetch(`${baseUrl}/admin/certifications/${eligibleProgress._id}/retry-email`, {
+            method: 'POST',
+            headers: { Cookie: cookie, Accept: 'application/json' }
+        });
+        assert.strictEqual(resendAfterRegen.status, 200);
+        assert.strictEqual(sentEmails.length, 2);
+        assert.strictEqual(sentEmails[1].documentsUrl, regenData.documentsUrl, 'Resend must send the exact same regenerated URL');
+        console.log('  ✔ Tests 9-10 Passed: Legacy resend blocked cleanly; regenerate + resend preserves same link.');
+
         console.log('\n🎉 ALL UNIFIED DOCUMENT RELEASE REGRESSION TESTS PASSED!');
     } finally {
         emailService.sendCourseCompletionDocumentsEmail = origSend;

@@ -127,6 +127,10 @@ const courseAssessmentProgressSchema = new mongoose.Schema(
       default: null,
       index: true,
     },
+    documentAccessTokenEncrypted: {
+      type: String,
+      default: null,
+    },
     documentAccessTokenExpiresAt: {
       type: Date,
       default: null,

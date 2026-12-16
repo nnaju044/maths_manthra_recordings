@@ -102,13 +102,13 @@
                       <button type="submit" class="btn btn-sm btn-success">Approve &amp; Send Documents</button>
                     </form>
                   <% } else { %>
-                    <div class="d-flex flex-column gap-1">
-                      <% if (emailState !== 'sent') { %>
-                        <form method="POST" action="/admin/certifications/<%= r._id %>/retry-email">
-                          <button type="submit" class="btn btn-sm btn-warning">Retry Email</button>
-                        </form>
-                      <% } %>
-                      <form method="POST" action="/admin/certifications/<%= r._id %>/regenerate-link">
+                    <div class="d-flex flex-wrap gap-1">
+                      <form method="POST" action="/admin/certifications/<%= r._id %>/retry-email"
+                        onsubmit="if(!confirm('Resend the documents email to this student?')) return false; var b=this.querySelector('button'); b.disabled=true; b.textContent='Sending...';">
+                        <button type="submit" class="btn btn-sm <%= emailState === 'sent' ? 'btn-outline-primary' : 'btn-warning' %>">Resend Email</button>
+                      </form>
+                      <form method="POST" action="/admin/certifications/<%= r._id %>/regenerate-link"
+                        onsubmit="if(!confirm('Regenerate secure link? The previous link will be revoked.')) return false; var b=this.querySelector('button'); b.disabled=true; b.textContent='Regenerating...';">
                         <button type="submit" class="btn btn-sm btn-outline-secondary">Regenerate Secure Link</button>
                       </form>
                     </div>
