@@ -1604,6 +1604,152 @@ exports.downloadAssessmentCertificatePdf = async (req, res, next) => {
   }
 };
 
+async function resolveProgressByToken(rawToken) {
+  if (!rawToken || !/^[a-f0-9]{64}$/i.test(String(rawToken))) {
+    return { errorStatus: 404, errorMessage: 'Invalid or unrecognized document link.' };
+  }
+  const crypto = require('crypto');
+  const CourseAssessmentProgress = require('../models/CourseAssessmentProgress');
+  const tokenHash = crypto.createHash('sha256').update(String(rawToken)).digest('hex');
+  const progress = await CourseAssessmentProgress.findOne({ documentAccessTokenHash: tokenHash })
+    .populate('studentId', 'fullName email')
+    .populate('courseId', 'title slug')
+    .lean();
+
+  if (!progress) {
+    return { errorStatus: 404, errorMessage: 'Invalid or unrecognized document link.' };
+  }
+  if (progress.documentAccessTokenRevokedAt) {
+    return { errorStatus: 403, errorMessage: 'This document link has been revoked. Please request a new link.' };
+  }
+  if (progress.documentAccessTokenExpiresAt && new Date(progress.documentAccessTokenExpiresAt) < new Date()) {
+    return { errorStatus: 403, errorMessage: 'This document link has expired. Please request a new link.' };
+  }
+  if (progress.theoryStatus !== 'passed' || progress.practicalStatus !== 'passed' || progress.liveStatus !== 'passed') {
+    return { errorStatus: 403, errorMessage: 'Student has not completed all required examination stages.' };
+  }
+  return { progress };
+}
+
+/**
+ * GET /exams/documents/:token
+ */
+exports.showDocumentsByToken = async (req, res, next) => {
+  try {
+    const { token } = req.params;
+    const { progress, errorStatus, errorMessage } = await resolveProgressByToken(token);
+    if (!progress) {
+      return res.status(errorStatus).render('exams/documents', {
+        errorMessage,
+        token: '',
+        studentName: '',
+        courseName: '',
+        certificateApproved: false,
+        progressCardApproved: false,
+      });
+    }
+    return res.render('exams/documents', {
+      errorMessage: null,
+      token,
+      studentName: progress.studentId?.fullName || 'Student',
+      courseName: progress.courseId?.title || 'Course',
+      certificateApproved: Boolean(progress.certificateApproved),
+      progressCardApproved: Boolean(progress.progressCardApproved),
+    });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * GET /exams/documents/:token/certificate-pdf
+ */
+exports.downloadCertificateByToken = async (req, res, next) => {
+  try {
+    const { token } = req.params;
+    const { progress, errorStatus, errorMessage } = await resolveProgressByToken(token);
+    if (!progress) {
+      return res.status(errorStatus).send(errorMessage);
+    }
+    if (!progress.certificateApproved) {
+      return res.status(403).send('Certificate is not approved for download.');
+    }
+
+    const assessmentPdfService = require('../services/assessmentPdf.service');
+    const pdfBuffer = await assessmentPdfService.generateAssessmentCertificatePdf({
+      studentName: progress.studentId?.fullName || 'Student',
+      courseName: progress.courseId?.title || 'Course',
+      certificateTitle: 'Course Completion Certificate',
+      completionDate: progress.certificateApprovedAt || progress.liveEndedAt || new Date(),
+    });
+
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="certificate-${progress.courseId?._id || 'course'}.pdf"`,
+      'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+    });
+    return res.send(pdfBuffer);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * GET /exams/documents/:token/progress-card-pdf
+ */
+exports.downloadProgressCardByToken = async (req, res, next) => {
+  try {
+    const { token } = req.params;
+    const { progress, errorStatus, errorMessage } = await resolveProgressByToken(token);
+    if (!progress) {
+      return res.status(errorStatus).send(errorMessage);
+    }
+    if (!progress.progressCardApproved) {
+      return res.status(403).send('Progress card is not approved for download.');
+    }
+
+    const LiveExaminationSession = require('../models/LiveExaminationSession');
+    const [theoryResult, practicalResult, liveSession] = await Promise.all([
+      progress.theoryAttemptId ? ExamResult.findOne({ attemptId: progress.theoryAttemptId }).lean() : null,
+      progress.practicalAttemptId ? ExamResult.findOne({ attemptId: progress.practicalAttemptId }).lean() : null,
+      LiveExaminationSession.findOne({ studentId: progress.studentId?._id, courseId: progress.courseId?._id }).lean(),
+    ]);
+
+    const assessmentPdfService = require('../services/assessmentPdf.service');
+    const pdfBuffer = await assessmentPdfService.generateProgressCardPdf({
+      studentName: progress.studentId?.fullName || 'Student',
+      courseName: progress.courseId?.title || 'Course',
+      theory: {
+        marks: progress.theoryMarks,
+        maxMarks: 20,
+        status: progress.theoryStatus,
+        feedback: theoryResult?.feedback || '',
+      },
+      practical: {
+        marks: progress.practicalMarks,
+        maxMarks: 30,
+        status: progress.practicalStatus,
+        feedback: practicalResult?.feedback || '',
+      },
+      live: {
+        marks: progress.liveMarks,
+        maxMarks: 50,
+        status: progress.liveStatus,
+        feedback: liveSession?.feedback || '',
+      },
+    });
+
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="progress-card-${progress.courseId?._id || 'course'}.pdf"`,
+      'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+    });
+    return res.send(pdfBuffer);
+  } catch (err) {
+    return next(err);
+  }
+};
+
 /**
  * GET /exams/certifications/:courseId/progress-card-pdf
  */
@@ -1686,6 +1832,152 @@ exports.downloadProgressCardPdf = async (req, res, next) => {
     res.set({
       'Content-Type': 'application/pdf',
       'Content-Disposition': `attachment; filename="progress-card-${courseId}.pdf"`,
+      'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+    });
+    return res.send(pdfBuffer);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+async function resolveProgressByToken(rawToken) {
+  if (!rawToken || !/^[a-f0-9]{64}$/i.test(String(rawToken))) {
+    return { errorStatus: 404, errorMessage: 'Invalid or unrecognized document link.' };
+  }
+  const crypto = require('crypto');
+  const CourseAssessmentProgress = require('../models/CourseAssessmentProgress');
+  const tokenHash = crypto.createHash('sha256').update(String(rawToken)).digest('hex');
+  const progress = await CourseAssessmentProgress.findOne({ documentAccessTokenHash: tokenHash })
+    .populate('studentId', 'fullName email')
+    .populate('courseId', 'title slug')
+    .lean();
+
+  if (!progress) {
+    return { errorStatus: 404, errorMessage: 'Invalid or unrecognized document link.' };
+  }
+  if (progress.documentAccessTokenRevokedAt) {
+    return { errorStatus: 403, errorMessage: 'This document link has been revoked. Please request a new link.' };
+  }
+  if (progress.documentAccessTokenExpiresAt && new Date(progress.documentAccessTokenExpiresAt) < new Date()) {
+    return { errorStatus: 403, errorMessage: 'This document link has expired. Please request a new link.' };
+  }
+  if (progress.theoryStatus !== 'passed' || progress.practicalStatus !== 'passed' || progress.liveStatus !== 'passed') {
+    return { errorStatus: 403, errorMessage: 'Student has not completed all required examination stages.' };
+  }
+  return { progress };
+}
+
+/**
+ * GET /exams/documents/:token
+ */
+exports.showDocumentsByToken = async (req, res, next) => {
+  try {
+    const { token } = req.params;
+    const { progress, errorStatus, errorMessage } = await resolveProgressByToken(token);
+    if (!progress) {
+      return res.status(errorStatus).render('exams/documents', {
+        errorMessage,
+        token: '',
+        studentName: '',
+        courseName: '',
+        certificateApproved: false,
+        progressCardApproved: false,
+      });
+    }
+    return res.render('exams/documents', {
+      errorMessage: null,
+      token,
+      studentName: progress.studentId?.fullName || 'Student',
+      courseName: progress.courseId?.title || 'Course',
+      certificateApproved: Boolean(progress.certificateApproved),
+      progressCardApproved: Boolean(progress.progressCardApproved),
+    });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * GET /exams/documents/:token/certificate-pdf
+ */
+exports.downloadCertificateByToken = async (req, res, next) => {
+  try {
+    const { token } = req.params;
+    const { progress, errorStatus, errorMessage } = await resolveProgressByToken(token);
+    if (!progress) {
+      return res.status(errorStatus).send(errorMessage);
+    }
+    if (!progress.certificateApproved) {
+      return res.status(403).send('Certificate is not approved for download.');
+    }
+
+    const assessmentPdfService = require('../services/assessmentPdf.service');
+    const pdfBuffer = await assessmentPdfService.generateAssessmentCertificatePdf({
+      studentName: progress.studentId?.fullName || 'Student',
+      courseName: progress.courseId?.title || 'Course',
+      certificateTitle: 'Course Completion Certificate',
+      completionDate: progress.certificateApprovedAt || progress.liveEndedAt || new Date(),
+    });
+
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="certificate-${progress.courseId?._id || 'course'}.pdf"`,
+      'Cache-Control': 'no-store, no-cache, must-revalidate, private',
+    });
+    return res.send(pdfBuffer);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * GET /exams/documents/:token/progress-card-pdf
+ */
+exports.downloadProgressCardByToken = async (req, res, next) => {
+  try {
+    const { token } = req.params;
+    const { progress, errorStatus, errorMessage } = await resolveProgressByToken(token);
+    if (!progress) {
+      return res.status(errorStatus).send(errorMessage);
+    }
+    if (!progress.progressCardApproved) {
+      return res.status(403).send('Progress card is not approved for download.');
+    }
+
+    const LiveExaminationSession = require('../models/LiveExaminationSession');
+    const [theoryResult, practicalResult, liveSession] = await Promise.all([
+      progress.theoryAttemptId ? ExamResult.findOne({ attemptId: progress.theoryAttemptId }).lean() : null,
+      progress.practicalAttemptId ? ExamResult.findOne({ attemptId: progress.practicalAttemptId }).lean() : null,
+      LiveExaminationSession.findOne({ studentId: progress.studentId?._id, courseId: progress.courseId?._id }).lean(),
+    ]);
+
+    const assessmentPdfService = require('../services/assessmentPdf.service');
+    const pdfBuffer = await assessmentPdfService.generateProgressCardPdf({
+      studentName: progress.studentId?.fullName || 'Student',
+      courseName: progress.courseId?.title || 'Course',
+      theory: {
+        marks: progress.theoryMarks,
+        maxMarks: 20,
+        status: progress.theoryStatus,
+        feedback: theoryResult?.feedback || '',
+      },
+      practical: {
+        marks: progress.practicalMarks,
+        maxMarks: 30,
+        status: progress.practicalStatus,
+        feedback: practicalResult?.feedback || '',
+      },
+      live: {
+        marks: progress.liveMarks,
+        maxMarks: 50,
+        status: progress.liveStatus,
+        feedback: liveSession?.feedback || '',
+      },
+    });
+
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="progress-card-${progress.courseId?._id || 'course'}.pdf"`,
       'Cache-Control': 'no-store, no-cache, must-revalidate, private',
     });
     return res.send(pdfBuffer);

@@ -122,6 +122,30 @@ const courseAssessmentProgressSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    documentAccessTokenHash: {
+      type: String,
+      default: null,
+      index: true,
+    },
+    documentAccessTokenExpiresAt: {
+      type: Date,
+      default: null,
+    },
+    documentAccessTokenRevokedAt: {
+      type: Date,
+      default: null,
+    },
+    documentReleaseEmail: {
+      status: {
+        type: String,
+        enum: ['not_sent', 'sending', 'sent', 'failed'],
+        default: 'not_sent',
+      },
+      sentAt: { type: Date, default: null },
+      recipient: { type: String, default: '' },
+      failureReason: { type: String, default: '' },
+      lastAttemptAt: { type: Date, default: null },
+    },
   },
   {
     timestamps: true,

@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Course Completion Documents — Maths Manthra</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+</head>
+<body class="bg-light">
+  <div class="container py-5">
+    <div class="row justify-content-center">
+      <div class="col-12 col-md-8 col-lg-6">
+        <div class="card shadow-sm border-0">
+          <div class="card-body p-4 p-md-5 text-center">
+            <h1 class="h4 fw-bold text-primary mb-2">Course Completion Documents</h1>
+            <p class="text-muted mb-4">Maths Manthra Assessment Portal</p>
+
+            <% if (errorMessage) { %>
+              <div class="alert alert-danger mb-0"><%= errorMessage %></div>
+            <% } else { %>
+              <div class="bg-white border rounded p-3 mb-4 text-start">
+                <div class="mb-2"><strong>Student:</strong> <%= studentName %></div>
+                <div class="mb-2"><strong>Course:</strong> <%= courseName %></div>
+                <div><strong>Status:</strong> <span class="badge bg-success">Completed &amp; Approved</span></div>
+              </div>
+
+              <div class="d-grid gap-3">
+                <% if (certificateApproved) { %>
+                  <a href="/exams/documents/<%= token %>/certificate-pdf" class="btn btn-primary btn-lg">
+                    Download Certificate PDF
+                  </a>
+                <% } else { %>
+                  <button class="btn btn-outline-secondary btn-lg" disabled>Certificate Pending Approval</button>
+                <% } %>
+
+                <% if (progressCardApproved) { %>
+                  <a href="/exams/documents/<%= token %>/progress-card-pdf" class="btn btn-outline-primary btn-lg">
+                    Download Progress Card PDF
+                  </a>
+                <% } else { %>
+                  <button class="btn btn-outline-secondary btn-lg" disabled>Progress Card Pending Approval</button>
+                <% } %>
+              </div>
+            <% } %>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

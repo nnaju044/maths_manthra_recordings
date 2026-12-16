@@ -2,9 +2,24 @@
  * controllers/admin/certification.controller.js
  * Admin management for Stage 4: Independent Certificate & Progress Card approvals.
  */
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 const CourseAssessmentProgress = require('../../models/CourseAssessmentProgress');
 const liveNotificationService = require('../../services/liveNotification.service');
+const emailService = require('../../services/email.service');
+
+const DOCUMENT_TOKEN_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+
+function hashDocumentToken(rawToken) {
+  return crypto.createHash('sha256').update(String(rawToken)).digest('hex');
+}
+
+function buildBaseUrl(req) {
+  const configured = (process.env.APP_URL || process.env.BASE_URL || '').trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  const proto = req.headers['x-forwarded-proto'] || req.protocol || 'http';
+  return `${proto}://${req.get('host')}`;
+}
 
 function safeRedirect(req, res, targetUrl) {
   if (res.headersSent) return;
@@ -200,6 +215,244 @@ exports.notifyApprovedDocuments = async (req, res, next) => {
       req.flash('error', `Could not send document links: ${emailOutcome.failureReason || emailOutcome.reason || 'SMTP error'}`);
     }
     return safeRedirect(req, res, redirectBack);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * POST /admin/certifications/:progressId/release
+ * Unified approval & release of both Certificate and Progress Card + one email with secure link.
+ */
+exports.releaseDocuments = async (req, res, next) => {
+  try {
+    const { progressId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(progressId)) {
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: 'Invalid progress ID.' });
+      req.flash('error', 'Invalid progress ID.');
+      return safeRedirect(req, res, '/admin/certifications');
+    }
+
+    const progress = await CourseAssessmentProgress.findById(progressId)
+      .populate('studentId', 'fullName email')
+      .populate('courseId', 'title slug');
+
+    if (!progress) {
+      if (wantsJson(req)) return res.status(404).json({ success: false, message: 'Assessment progress not found.' });
+      req.flash('error', 'Assessment progress not found.');
+      return safeRedirect(req, res, '/admin/certifications');
+    }
+
+    if (!isEligibleForCertification(progress)) {
+      const msg = 'Student must pass Theory, Practical, and Live examinations before documents can be released.';
+      if (wantsJson(req)) return res.status(403).json({ success: false, message: msg });
+      req.flash('error', msg);
+      return safeRedirect(req, res, '/admin/certifications');
+    }
+
+    if (!progress.studentId || !progress.courseId) {
+      const msg = 'Student or course record is missing for this progression.';
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: msg });
+      req.flash('error', msg);
+      return safeRedirect(req, res, '/admin/certifications');
+    }
+
+    const adminId = req.session?.userId || req.session?.adminId || req.user?._id || null;
+    const now = new Date();
+
+    if (!progress.certificateApproved) {
+      progress.certificateApproved = true;
+      progress.certificateApprovedBy = adminId;
+      progress.certificateApprovedAt = now;
+    }
+    if (!progress.progressCardApproved) {
+      progress.progressCardApproved = true;
+      progress.progressCardApprovedBy = adminId;
+      progress.progressCardApprovedAt = now;
+    }
+
+    // Reuse valid token if not expired/revoked, otherwise generate a new one
+    let rawToken = null;
+    const hasValidToken =
+      progress.documentAccessTokenHash &&
+      !progress.documentAccessTokenRevokedAt &&
+      (!progress.documentAccessTokenExpiresAt || progress.documentAccessTokenExpiresAt > now);
+
+    if (!hasValidToken) {
+      rawToken = crypto.randomBytes(32).toString('hex');
+      progress.documentAccessTokenHash = hashDocumentToken(rawToken);
+      progress.documentAccessTokenExpiresAt = new Date(now.getTime() + DOCUMENT_TOKEN_TTL_MS);
+      progress.documentAccessTokenRevokedAt = null;
+    }
+
+    await progress.save();
+
+    // Deduplicate email: only send if not already sent
+    let emailStatus = progress.documentReleaseEmail?.status || 'not_sent';
+    let emailError = '';
+    if (emailStatus !== 'sent') {
+      if (!rawToken) {
+        // Need a raw token to include in the email link
+        rawToken = crypto.randomBytes(32).toString('hex');
+        progress.documentAccessTokenHash = hashDocumentToken(rawToken);
+        progress.documentAccessTokenExpiresAt = new Date(now.getTime() + DOCUMENT_TOKEN_TTL_MS);
+        progress.documentAccessTokenRevokedAt = null;
+      }
+
+      const recipient = progress.studentId.email;
+      const documentsUrl = `${buildBaseUrl(req)}/exams/documents/${rawToken}`;
+      progress.documentReleaseEmail = {
+        status: 'sending',
+        sentAt: null,
+        recipient: recipient || '',
+        failureReason: '',
+        lastAttemptAt: new Date(),
+      };
+      await progress.save();
+
+      try {
+        await emailService.sendCourseCompletionDocumentsEmail({
+          to: recipient,
+          studentName: progress.studentId.fullName,
+          courseName: progress.courseId.title,
+          documentsUrl,
+        });
+        progress.documentReleaseEmail.status = 'sent';
+        progress.documentReleaseEmail.sentAt = new Date();
+        progress.documentReleaseEmail.failureReason = '';
+        emailStatus = 'sent';
+      } catch (err) {
+        emailError = err.message || 'SMTP delivery failed';
+        progress.documentReleaseEmail.status = 'failed';
+        progress.documentReleaseEmail.failureReason = emailError;
+        emailStatus = 'failed';
+      }
+      await progress.save();
+    }
+
+    if (wantsJson(req)) {
+      return res.json({
+        success: true,
+        progress,
+        emailStatus,
+        emailError,
+      });
+    }
+
+    if (emailStatus === 'sent') {
+      req.flash('success', `Documents approved & released. Email sent to ${progress.studentId.email}.`);
+    } else {
+      req.flash('warning', `Documents approved & released, but email failed: ${emailError}. You can retry sending.`);
+    }
+    return safeRedirect(req, res, '/admin/certifications');
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * POST /admin/certifications/:progressId/retry-email
+ */
+exports.retryReleaseEmail = async (req, res, next) => {
+  try {
+    const { progressId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(progressId)) {
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: 'Invalid progress ID.' });
+      req.flash('error', 'Invalid progress ID.');
+      return safeRedirect(req, res, '/admin/certifications');
+    }
+
+    const progress = await CourseAssessmentProgress.findById(progressId)
+      .populate('studentId', 'fullName email')
+      .populate('courseId', 'title slug');
+
+    if (!progress || !progress.certificateApproved || !progress.progressCardApproved) {
+      const msg = 'Documents must be approved before retrying email.';
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: msg });
+      req.flash('error', msg);
+      return safeRedirect(req, res, '/admin/certifications');
+    }
+
+    const now = new Date();
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    progress.documentAccessTokenHash = hashDocumentToken(rawToken);
+    progress.documentAccessTokenExpiresAt = new Date(now.getTime() + DOCUMENT_TOKEN_TTL_MS);
+    progress.documentAccessTokenRevokedAt = null;
+
+    const recipient = progress.studentId?.email || '';
+    const documentsUrl = `${buildBaseUrl(req)}/exams/documents/${rawToken}`;
+
+    progress.documentReleaseEmail = {
+      status: 'sending',
+      sentAt: null,
+      recipient,
+      failureReason: '',
+      lastAttemptAt: now,
+    };
+    await progress.save();
+
+    try {
+      await emailService.sendCourseCompletionDocumentsEmail({
+        to: recipient,
+        studentName: progress.studentId?.fullName,
+        courseName: progress.courseId?.title,
+        documentsUrl,
+      });
+      progress.documentReleaseEmail.status = 'sent';
+      progress.documentReleaseEmail.sentAt = new Date();
+      progress.documentReleaseEmail.failureReason = '';
+      await progress.save();
+
+      if (wantsJson(req)) return res.json({ success: true, emailStatus: 'sent' });
+      req.flash('success', `Documents email sent to ${recipient}.`);
+    } catch (err) {
+      const failureReason = err.message || 'SMTP delivery failed';
+      progress.documentReleaseEmail.status = 'failed';
+      progress.documentReleaseEmail.failureReason = failureReason;
+      await progress.save();
+
+      if (wantsJson(req)) return res.status(200).json({ success: false, emailStatus: 'failed', failureReason });
+      req.flash('error', `Email retry failed: ${failureReason}`);
+    }
+
+    return safeRedirect(req, res, '/admin/certifications');
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * POST /admin/certifications/:progressId/regenerate-link
+ */
+exports.regenerateDocumentLink = async (req, res, next) => {
+  try {
+    const { progressId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(progressId)) {
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: 'Invalid progress ID.' });
+      req.flash('error', 'Invalid progress ID.');
+      return safeRedirect(req, res, '/admin/certifications');
+    }
+
+    const progress = await CourseAssessmentProgress.findById(progressId);
+    if (!progress) {
+      if (wantsJson(req)) return res.status(404).json({ success: false, message: 'Assessment progress not found.' });
+      req.flash('error', 'Assessment progress not found.');
+      return safeRedirect(req, res, '/admin/certifications');
+    }
+
+    const now = new Date();
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    progress.documentAccessTokenHash = hashDocumentToken(rawToken);
+    progress.documentAccessTokenExpiresAt = new Date(now.getTime() + DOCUMENT_TOKEN_TTL_MS);
+    progress.documentAccessTokenRevokedAt = null;
+    await progress.save();
+
+    const documentsUrl = `${buildBaseUrl(req)}/exams/documents/${rawToken}`;
+    if (wantsJson(req)) {
+      return res.json({ success: true, documentsUrl });
+    }
+    req.flash('success', 'Secure document link regenerated. Previous link is now revoked.');
+    return safeRedirect(req, res, '/admin/certifications');
   } catch (err) {
     return next(err);
   }

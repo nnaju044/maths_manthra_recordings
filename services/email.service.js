@@ -844,6 +844,45 @@ async function sendApprovedDocumentsEmail(
   return result;
 }
 
+async function sendCourseCompletionDocumentsEmail({ to, studentName, courseName, documentsUrl }) {
+  const transporter = getTransporter();
+  if (!transporter) {
+    throw new Error('SMTP is not configured. Cannot send course completion documents email.');
+  }
+  const from = resolveSender();
+  const safeName = escapeHtml(studentName || 'Student');
+  const safeCourse = escapeHtml(courseName || 'Course');
+  const safeUrl = escapeHtml(documentsUrl || '');
+
+  const html = `
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; color: #1f2937;">
+      <h2 style="color: #0d6efd;">Congratulations, ${safeName}!</h2>
+      <p>You have successfully completed all stages of <strong>${safeCourse}</strong>. Your Certificate and Progress Card are now approved and ready to download.</p>
+      <p style="margin: 24px 0;">
+        <a href="${safeUrl}" style="display: inline-block; background-color: #0d6efd; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold;">
+          View &amp; Download Your Documents
+        </a>
+      </p>
+      <p style="font-size: 14px; color: #4b5563;">
+        Open the link above to download both your Course Completion Certificate PDF and your Progress Card PDF.
+      </p>
+      <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 24px 0;" />
+      <p style="font-size: 12px; color: #6b7280;">Maths Manthra</p>
+    </div>
+  `;
+
+  const info = await transporter.sendMail({
+    from,
+    to,
+    subject: 'Your Course Completion Documents Are Ready',
+    text: `Congratulations ${studentName || 'Student'}! Your Course Completion Certificate and Progress Card for ${courseName || 'your course'} are ready. Download both PDFs here: ${documentsUrl}`,
+    html,
+  });
+
+  console.log(`[EMAIL] Course completion documents email accepted for ${maskEmail(to)} — MessageId: ${info.messageId || 'n/a'}`);
+  return info;
+}
+
 module.exports = {
   sendOTPEmail,
   sendPracticalPassEmail,
@@ -852,6 +891,7 @@ module.exports = {
   sendLiveResultEmail,
   sendFinalAssessmentResultEmail,
   sendApprovedDocumentsEmail,
+  sendCourseCompletionDocumentsEmail,
   verifyConnection,
   checkSmtpConfig,
   resolveSmtpConfig,
