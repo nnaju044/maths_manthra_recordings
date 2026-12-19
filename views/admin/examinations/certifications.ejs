@@ -21,13 +21,14 @@
               <th>Total (/100)</th>
               <th>Overall Status</th>
               <th>Document Release</th>
+              <th>Report Card</th>
               <th>Email Delivery</th>
               <th>Action</th>
             </tr>
           </thead>
           <tbody>
             <% if (!records || records.length === 0) { %>
-              <tr><td colspan="10" class="text-center text-muted py-4">No certification records yet.</td></tr>
+              <tr><td colspan="11" class="text-center text-muted py-4">No certification records yet.</td></tr>
             <% } %>
             <% (records || []).forEach(function(r) {
               const eligible = r.theoryStatus === 'passed' && r.practicalStatus === 'passed' && r.liveStatus === 'passed';
@@ -82,6 +83,15 @@
                   <% } %>
                 </td>
                 <td>
+                  <% const rcStatus = (r.reportCard && r.reportCard.status) || 'not_started'; %>
+                  <span class="badge <%= rcStatus === 'completed' ? 'bg-success' : rcStatus === 'draft' ? 'bg-warning text-dark' : 'bg-secondary' %>">
+                    <%= rcStatus === 'completed' ? 'Completed' : rcStatus === 'draft' ? 'Draft' : 'Not Started' %>
+                  </span>
+                  <div class="mt-1">
+                    <a href="/admin/certifications/<%= r._id %>/report-card" class="btn btn-xs btn-outline-primary py-0 px-2" style="font-size: 0.75rem;">Report Card Information</a>
+                  </div>
+                </td>
+                <td>
                   <% if (emailState === 'sent') { %>
                     <span class="badge bg-success">Sent</span>
                     <% if (r.documentReleaseEmail && r.documentReleaseEmail.sentAt) { %>
@@ -98,9 +108,13 @@
                   <% if (!eligible) { %>
                     <span class="text-muted small">Ineligible</span>
                   <% } else if (!released) { %>
-                    <form method="POST" action="/admin/certifications/<%= r._id %>/release">
-                      <button type="submit" class="btn btn-sm btn-success">Approve &amp; Send Documents</button>
-                    </form>
+                    <% if ((r.reportCard && r.reportCard.status) === 'completed') { %>
+                      <form method="POST" action="/admin/certifications/<%= r._id %>/release">
+                        <button type="submit" class="btn btn-sm btn-success">Approve &amp; Send Documents</button>
+                      </form>
+                    <% } else { %>
+                      <span class="text-muted small">Complete Report Card first</span>
+                    <% } %>
                   <% } else { %>
                     <div class="d-flex flex-wrap gap-1">
                       <form method="POST" action="/admin/certifications/<%= r._id %>/retry-email"

@@ -171,6 +171,9 @@ router.post('/live-examinations/:sessionId/retry-result-email', liveCtrl.retryRe
 
 // Stage 4: Certification & Progress Card Approvals
 router.get('/certifications', certificationCtrl.index);
+router.get('/certifications/:progressId/report-card', certificationCtrl.reportCardPage);
+router.post('/certifications/:progressId/report-card', certificationCtrl.saveReportCard);
+router.get('/certifications/:progressId/report-card/preview-pdf', certificationCtrl.previewReportCardPdf);
 router.post('/certifications/:progressId/release', certificationCtrl.releaseDocuments);
 router.post('/certifications/:progressId/retry-email', certificationCtrl.retryReleaseEmail);
 router.post('/certifications/:progressId/regenerate-link', certificationCtrl.regenerateDocumentLink);

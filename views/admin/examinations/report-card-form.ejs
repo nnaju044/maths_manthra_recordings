@@ -1,0 +1,174 @@
+<%
+  const rc = progress.reportCard || {};
+  const rcStatus = rc.status || 'not_started';
+  const tMarks = Number(progress.theoryMarks || 0);
+  const pMarks = Number(progress.practicalMarks || 0);
+  const lMarks = Number(progress.liveMarks || 0);
+  const totalMarks = tMarks + pMarks + lMarks;
+  const pct = Math.round((totalMarks / 100) * 10000) / 100;
+%>
+<div class="container-fluid py-4">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <div>
+      <h2 class="h4 mb-1">Report Card Information</h2>
+      <p class="text-muted small mb-0">
+        Status:
+        <span class="badge <%= rcStatus === 'completed' ? 'bg-success' : rcStatus === 'draft' ? 'bg-warning text-dark' : 'bg-secondary' %>">
+          <%= rcStatus === 'completed' ? 'Completed' : rcStatus === 'draft' ? 'Draft' : 'Not Started' %>
+        </span>
+        <% if (rc.updatedAt) { %>
+          &nbsp;|&nbsp; Last updated <%= formatISTDateTime(rc.updatedAt) %>
+          <% if (rc.updatedBy && rc.updatedBy.name) { %> by <%= rc.updatedBy.name %><% } %>
+        <% } %>
+      </p>
+    </div>
+    <div class="d-flex gap-2">
+      <a href="/admin/certifications/<%= progress._id %>/report-card/preview-pdf" target="_blank" class="btn btn-outline-primary btn-sm">Preview Report Card PDF</a>
+      <a href="/admin/certifications" class="btn btn-outline-secondary btn-sm">Back to Certifications</a>
+    </div>
+  </div>
+
+  <!-- Section A & B: Student Information & Overall Performance -->
+  <div class="row g-3 mb-4">
+    <div class="col-md-6">
+      <div class="card shadow-sm h-100">
+        <div class="card-header bg-light fw-semibold">A. Student Information</div>
+        <div class="card-body small">
+          <div><strong>Name:</strong> <%= progress.studentId ? progress.studentId.fullName : 'Student' %></div>
+          <div><strong>Email:</strong> <%= progress.studentId ? progress.studentId.email : '-' %></div>
+          <div><strong>Course:</strong> <%= progress.courseId ? progress.courseId.title : 'Course' %></div>
+          <% if (progress.studentId && progress.studentId.certificateNumber) { %>
+            <div><strong>Registration / ID:</strong> <%= progress.studentId.certificateNumber %></div>
+          <% } %>
+          <% if (progress.studentId && progress.studentId.batchName) { %>
+            <div><strong>Batch:</strong> <%= progress.studentId.batchName %></div>
+          <% } %>
+        </div>
+      </div>
+    </div>
+    <div class="col-md-6">
+      <div class="card shadow-sm h-100">
+        <div class="card-header bg-light fw-semibold">B. Overall Performance (Read-Only)</div>
+        <div class="card-body small">
+          <div><strong>Theory:</strong> <%= tMarks %> / 20 (<%= progress.theoryStatus %>)</div>
+          <div><strong>Practical:</strong> <%= pMarks %> / 30 (<%= progress.practicalStatus %>)</div>
+          <div><strong>Live:</strong> <%= lMarks %> / 50 (<%= progress.liveStatus %>)</div>
+          <div class="mt-1"><strong>Total:</strong> <%= totalMarks %> / 100 (<%= pct %>%) — <strong><%= eligible ? 'PASSED' : 'NOT ELIGIBLE' %></strong></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <form method="POST" action="/admin/certifications/<%= progress._id %>/report-card" class="card shadow-sm">
+    <div class="card-body">
+      <h5 class="h6 text-primary border-bottom pb-2 mb-3">C. Theory Examination Feedback</h5>
+      <div class="row g-3 mb-4">
+        <div class="col-12">
+          <label class="form-label fw-semibold">Performance Feedback <span class="text-danger">*</span></label>
+          <textarea name="theoryPerformanceFeedback" class="form-control" rows="2"><%= rc.theory?.performanceFeedback || '' %></textarea>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label">Key Strengths</label>
+          <textarea name="theoryKeyStrengths" class="form-control" rows="2"><%= rc.theory?.keyStrengths || '' %></textarea>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label">Areas for Improvement</label>
+          <textarea name="theoryAreasForImprovement" class="form-control" rows="2"><%= rc.theory?.areasForImprovement || '' %></textarea>
+        </div>
+      </div>
+
+      <h5 class="h6 text-primary border-bottom pb-2 mb-3">D. Practical Examination Feedback</h5>
+      <div class="row g-3 mb-4">
+        <div class="col-12">
+          <label class="form-label fw-semibold">Performance Feedback <span class="text-danger">*</span></label>
+          <textarea name="practicalPerformanceFeedback" class="form-control" rows="2"><%= rc.practical?.performanceFeedback || '' %></textarea>
+        </div>
+        <div class="col-12">
+          <label class="form-label">Teaching &amp; Practical Skills Demonstrated</label>
+          <textarea name="practicalSkillsDemonstrated" class="form-control" rows="2"><%= rc.practical?.skillsDemonstrated || '' %></textarea>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label">Key Strengths</label>
+          <textarea name="practicalKeyStrengths" class="form-control" rows="2"><%= rc.practical?.keyStrengths || '' %></textarea>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label">Areas for Improvement</label>
+          <textarea name="practicalAreasForImprovement" class="form-control" rows="2"><%= rc.practical?.areasForImprovement || '' %></textarea>
+        </div>
+      </div>
+
+      <h5 class="h6 text-primary border-bottom pb-2 mb-3">E. Live Examination Feedback</h5>
+      <div class="row g-3 mb-4">
+        <div class="col-12">
+          <label class="form-label fw-semibold">Performance Feedback <span class="text-danger">*</span></label>
+          <textarea name="livePerformanceFeedback" class="form-control" rows="2"><%= rc.live?.performanceFeedback || '' %></textarea>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">Communication &amp; Presentation</label>
+          <textarea name="liveCommunicationPresentation" class="form-control" rows="2"><%= rc.live?.communicationPresentation || '' %></textarea>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">Subject Knowledge &amp; Confidence</label>
+          <textarea name="liveSubjectKnowledgeConfidence" class="form-control" rows="2"><%= rc.live?.subjectKnowledgeConfidence || '' %></textarea>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">Classroom Management / Delivery</label>
+          <textarea name="liveClassroomDelivery" class="form-control" rows="2"><%= rc.live?.classroomDelivery || '' %></textarea>
+        </div>
+        <div class="col-12">
+          <label class="form-label">Areas for Improvement</label>
+          <textarea name="liveAreasForImprovement" class="form-control" rows="2"><%= rc.live?.areasForImprovement || '' %></textarea>
+        </div>
+      </div>
+
+      <h5 class="h6 text-primary border-bottom pb-2 mb-3">F. Overall Examiner Review</h5>
+      <div class="row g-3 mb-4">
+        <div class="col-12">
+          <label class="form-label fw-semibold">Overall Performance Summary <span class="text-danger">*</span></label>
+          <textarea name="overallPerformanceSummary" class="form-control" rows="2"><%= rc.overall?.performanceSummary || '' %></textarea>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label">Key Strengths</label>
+          <textarea name="overallKeyStrengths" class="form-control" rows="2"><%= rc.overall?.keyStrengths || '' %></textarea>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label">Recommended Improvements</label>
+          <textarea name="overallRecommendedImprovements" class="form-control" rows="2"><%= rc.overall?.recommendedImprovements || '' %></textarea>
+        </div>
+        <div class="col-12">
+          <label class="form-label">Final Examiner Remarks</label>
+          <textarea name="overallFinalRemarks" class="form-control" rows="2"><%= rc.overall?.finalRemarks || '' %></textarea>
+        </div>
+      </div>
+
+      <h5 class="h6 text-primary border-bottom pb-2 mb-3">G. Next Steps &amp; Eligibility</h5>
+      <div class="row g-3 mb-4">
+        <div class="col-md-4">
+          <label class="form-label">Certificate Eligibility</label>
+          <input type="text" class="form-control" value="<%= eligible ? 'Eligible (All 3 stages passed)' : 'Not Eligible' %>" readonly>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label">Placement Eligibility</label>
+          <select name="placementEligibility" class="form-select">
+            <option value="not_assessed" <%= (rc.nextSteps?.placementEligibility || 'not_assessed') === 'not_assessed' ? 'selected' : '' %>>Not Assessed</option>
+            <option value="eligible" <%= rc.nextSteps?.placementEligibility === 'eligible' ? 'selected' : '' %>>Eligible</option>
+            <option value="not_eligible" <%= rc.nextSteps?.placementEligibility === 'not_eligible' ? 'selected' : '' %>>Not Eligible</option>
+          </select>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label">Recommended Next Steps</label>
+          <textarea name="recommendedNextSteps" class="form-control" rows="2"><%= rc.nextSteps?.recommendedNextSteps || '' %></textarea>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label">Further Learning Recommendations</label>
+          <textarea name="furtherLearning" class="form-control" rows="2"><%= rc.nextSteps?.furtherLearning || '' %></textarea>
+        </div>
+      </div>
+
+      <div class="d-flex gap-2">
+        <button type="submit" name="intent" value="draft" class="btn btn-outline-secondary">Save as Draft</button>
+        <button type="submit" name="intent" value="complete" class="btn btn-primary">Mark as Completed</button>
+      </div>
+    </div>
+  </form>
+</div>

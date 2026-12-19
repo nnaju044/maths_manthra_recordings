@@ -150,6 +150,51 @@ const courseAssessmentProgressSchema = new mongoose.Schema(
       failureReason: { type: String, default: '' },
       lastAttemptAt: { type: Date, default: null },
     },
+    reportCard: {
+      status: {
+        type: String,
+        enum: ['not_started', 'draft', 'completed'],
+        default: 'not_started',
+      },
+      theory: {
+        performanceFeedback: { type: String, default: '' },
+        keyStrengths: { type: String, default: '' },
+        areasForImprovement: { type: String, default: '' },
+      },
+      practical: {
+        performanceFeedback: { type: String, default: '' },
+        skillsDemonstrated: { type: String, default: '' },
+        keyStrengths: { type: String, default: '' },
+        areasForImprovement: { type: String, default: '' },
+      },
+      live: {
+        performanceFeedback: { type: String, default: '' },
+        communicationPresentation: { type: String, default: '' },
+        subjectKnowledgeConfidence: { type: String, default: '' },
+        classroomDelivery: { type: String, default: '' },
+        areasForImprovement: { type: String, default: '' },
+      },
+      overall: {
+        performanceSummary: { type: String, default: '' },
+        keyStrengths: { type: String, default: '' },
+        recommendedImprovements: { type: String, default: '' },
+        finalRemarks: { type: String, default: '' },
+      },
+      nextSteps: {
+        placementEligibility: {
+          type: String,
+          enum: ['not_assessed', 'eligible', 'not_eligible'],
+          default: 'not_assessed',
+        },
+        recommendedNextSteps: { type: String, default: '' },
+        furtherLearning: { type: String, default: '' },
+      },
+      updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+      updatedAt: { type: Date, default: null },
+      completedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+      completedAt: { type: Date, default: null },
+      releasedSnapshot: { type: mongoose.Schema.Types.Mixed, default: null },
+    },
   },
   {
     timestamps: true,

@@ -291,6 +291,13 @@ exports.releaseDocuments = async (req, res, next) => {
       return safeRedirect(req, res, '/admin/certifications');
     }
 
+    if (progress.reportCard?.status !== 'completed') {
+      const msg = 'Report Card Information must be completed before approving and releasing documents.';
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: msg });
+      req.flash('error', msg);
+      return safeRedirect(req, res, '/admin/certifications');
+    }
+
     const adminId = req.session?.userId || req.session?.adminId || req.user?._id || null;
     const now = new Date();
 
@@ -303,6 +310,13 @@ exports.releaseDocuments = async (req, res, next) => {
       progress.progressCardApproved = true;
       progress.progressCardApprovedBy = adminId;
       progress.progressCardApprovedAt = now;
+    }
+
+    // Snapshot completed report card at release time so post-release edits do not silently alter released PDFs
+    if (!progress.reportCard.releasedSnapshot) {
+      const rcObj = progress.reportCard.toObject ? progress.reportCard.toObject() : { ...progress.reportCard };
+      delete rcObj.releasedSnapshot;
+      progress.reportCard.releasedSnapshot = rcObj;
     }
 
     // Reuse valid token if not expired/revoked, otherwise generate a new one
@@ -508,6 +522,180 @@ exports.regenerateDocumentLink = async (req, res, next) => {
     }
     req.flash('success', 'Secure document link regenerated. Previous link is now revoked.');
     return safeRedirect(req, res, '/admin/certifications');
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * GET /admin/certifications/:progressId/report-card
+ */
+exports.reportCardPage = async (req, res, next) => {
+  try {
+    const { progressId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(progressId)) {
+      req.flash('error', 'Invalid progress ID.');
+      return safeRedirect(req, res, '/admin/certifications');
+    }
+
+    const progress = await CourseAssessmentProgress.findById(progressId)
+      .populate('studentId', 'fullName email certificateNumber batchName')
+      .populate('courseId', 'title slug')
+      .populate('reportCard.updatedBy', 'name email')
+      .populate('reportCard.completedBy', 'name email')
+      .lean();
+
+    if (!progress) {
+      req.flash('error', 'Assessment progress not found.');
+      return safeRedirect(req, res, '/admin/certifications');
+    }
+
+    return res.render('admin/examinations/report-card-form', {
+      title: 'Report Card Information — Admin',
+      layout: 'layouts/admin',
+      currentPage: 'certifications',
+      progress,
+      eligible: isEligibleForCertification(progress),
+    });
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * POST /admin/certifications/:progressId/report-card
+ */
+exports.saveReportCard = async (req, res, next) => {
+  try {
+    const { progressId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(progressId)) {
+      if (wantsJson(req)) return res.status(400).json({ success: false, message: 'Invalid progress ID.' });
+      req.flash('error', 'Invalid progress ID.');
+      return safeRedirect(req, res, '/admin/certifications');
+    }
+
+    const progress = await CourseAssessmentProgress.findById(progressId);
+    if (!progress) {
+      if (wantsJson(req)) return res.status(404).json({ success: false, message: 'Assessment progress not found.' });
+      req.flash('error', 'Assessment progress not found.');
+      return safeRedirect(req, res, '/admin/certifications');
+    }
+
+    const intent = req.body.intent === 'complete' ? 'complete' : 'draft';
+    const placementVal = ['not_assessed', 'eligible', 'not_eligible'].includes(req.body.placementEligibility)
+      ? req.body.placementEligibility
+      : 'not_assessed';
+
+    const existingSnapshot = progress.reportCard?.releasedSnapshot || null;
+    const rcData = {
+      status: intent === 'complete' ? 'completed' : 'draft',
+      theory: {
+        performanceFeedback: String(req.body.theoryPerformanceFeedback || '').trim(),
+        keyStrengths: String(req.body.theoryKeyStrengths || '').trim(),
+        areasForImprovement: String(req.body.theoryAreasForImprovement || '').trim(),
+      },
+      practical: {
+        performanceFeedback: String(req.body.practicalPerformanceFeedback || '').trim(),
+        skillsDemonstrated: String(req.body.practicalSkillsDemonstrated || '').trim(),
+        keyStrengths: String(req.body.practicalKeyStrengths || '').trim(),
+        areasForImprovement: String(req.body.practicalAreasForImprovement || '').trim(),
+      },
+      live: {
+        performanceFeedback: String(req.body.livePerformanceFeedback || '').trim(),
+        communicationPresentation: String(req.body.liveCommunicationPresentation || '').trim(),
+        subjectKnowledgeConfidence: String(req.body.liveSubjectKnowledgeConfidence || '').trim(),
+        classroomDelivery: String(req.body.liveClassroomDelivery || '').trim(),
+        areasForImprovement: String(req.body.liveAreasForImprovement || '').trim(),
+      },
+      overall: {
+        performanceSummary: String(req.body.overallPerformanceSummary || '').trim(),
+        keyStrengths: String(req.body.overallKeyStrengths || '').trim(),
+        recommendedImprovements: String(req.body.overallRecommendedImprovements || '').trim(),
+        finalRemarks: String(req.body.overallFinalRemarks || '').trim(),
+      },
+      nextSteps: {
+        placementEligibility: placementVal,
+        recommendedNextSteps: String(req.body.recommendedNextSteps || '').trim(),
+        furtherLearning: String(req.body.furtherLearning || '').trim(),
+      },
+      updatedBy: req.session?.userId || req.session?.adminId || req.user?._id || null,
+      updatedAt: new Date(),
+      completedBy: intent === 'complete'
+        ? (req.session?.userId || req.session?.adminId || req.user?._id || null)
+        : (progress.reportCard?.completedBy || null),
+      completedAt: intent === 'complete' ? new Date() : (progress.reportCard?.completedAt || null),
+      releasedSnapshot: existingSnapshot,
+    };
+
+    if (intent === 'complete') {
+      const missing = [];
+      if (!rcData.theory.performanceFeedback) missing.push('Theory Performance Feedback');
+      if (!rcData.practical.performanceFeedback) missing.push('Practical Performance Feedback');
+      if (!rcData.live.performanceFeedback) missing.push('Live Performance Feedback');
+      if (!rcData.overall.performanceSummary) missing.push('Overall Performance Summary');
+      if (missing.length > 0) {
+        const msg = `Please complete required fields before marking as Completed: ${missing.join(', ')}.`;
+        if (wantsJson(req)) return res.status(400).json({ success: false, message: msg });
+        req.flash('error', msg);
+        return safeRedirect(req, res, `/admin/certifications/${progressId}/report-card`);
+      }
+    }
+
+    progress.reportCard = rcData;
+    await progress.save();
+
+    if (wantsJson(req)) {
+      return res.json({ success: true, reportCard: progress.reportCard });
+    }
+    req.flash('success', intent === 'complete' ? 'Report Card marked as Completed.' : 'Report Card saved as Draft.');
+    return safeRedirect(req, res, `/admin/certifications/${progressId}/report-card`);
+  } catch (err) {
+    return next(err);
+  }
+};
+
+/**
+ * GET /admin/certifications/:progressId/report-card/preview-pdf
+ */
+exports.previewReportCardPdf = async (req, res, next) => {
+  try {
+    const { progressId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(progressId)) {
+      return res.status(400).send('Invalid progress ID.');
+    }
+
+    const progress = await CourseAssessmentProgress.findById(progressId)
+      .populate('studentId', 'fullName email certificateNumber batchName')
+      .populate('courseId', 'title slug')
+      .populate('reportCard.updatedBy', 'name')
+      .lean();
+
+    if (!progress) {
+      return res.status(404).send('Assessment progress not found.');
+    }
+
+    const { generateProgressCardPdf } = require('../../services/assessmentPdf.service');
+    const pdfBuffer = await generateProgressCardPdf({
+      studentName: progress.studentId?.fullName || 'Student',
+      studentIdCode: progress.studentId?.certificateNumber || '',
+      courseTitle: progress.courseId?.title || 'Course',
+      batchName: progress.studentId?.batchName || '',
+      examDate: progress.liveEndedAt || progress.practicalSubmittedAt || progress.theorySubmittedAt || progress.updatedAt,
+      theory: { marks: progress.theoryMarks, maxMarks: 20, status: progress.theoryStatus },
+      practical: { marks: progress.practicalMarks, maxMarks: 30, status: progress.practicalStatus },
+      live: { marks: progress.liveMarks, maxMarks: 50, status: progress.liveStatus },
+      reportCard: progress.reportCard || null,
+      certificateEligible: isEligibleForCertification(progress),
+      examinerName: progress.reportCard?.updatedBy?.name || '',
+      generatedAt: new Date(),
+    });
+
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `inline; filename="progress-card-preview-${progressId}.pdf"`,
+      'Cache-Control': 'no-store',
+    });
+    return res.send(pdfBuffer);
   } catch (err) {
     return next(err);
   }

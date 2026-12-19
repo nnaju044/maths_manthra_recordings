@@ -99,7 +99,14 @@ async function run() {
         practicalStatus: 'passed',
         practicalMarks: 25,
         liveStatus: 'passed',
-        liveMarks: 42
+        liveMarks: 42,
+        reportCard: {
+            status: 'completed',
+            theory: { performanceFeedback: 'Strong theory' },
+            practical: { performanceFeedback: 'Good practical' },
+            live: { performanceFeedback: 'Confident live' },
+            overall: { performanceSummary: 'Well done' }
+        }
     });
 
     try {

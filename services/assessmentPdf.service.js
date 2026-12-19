@@ -87,39 +87,205 @@ function generateAssessmentCertificatePdf({ studentName, certificateId, completi
   });
 }
 
-function generateProgressCardPdf({ studentName, studentIdCode, courseTitle, theory, practical, live }) {
-  return buildPdfBuffer((doc) => {
-    doc.fontSize(18).fillColor('#1e3a8a').text('MATHS MANTHRA ACADEMY', { align: 'center' });
-    doc.fontSize(14).fillColor('#0f172a').text('ASSESSMENT PROGRESS CARD', { align: 'center' });
-    doc.moveDown(1.2);
+function ensureSpace(doc, neededHeight) {
+  if (doc.y + neededHeight > doc.page.height - doc.page.margins.bottom) {
+    doc.addPage();
+  }
+}
 
-    doc.fontSize(11).fillColor('#334155');
-    doc.text(`Student Name: ${studentName || 'Student'}`);
-    if (studentIdCode) doc.text(`Student ID: ${studentIdCode}`);
-    doc.text(`Course: ${courseTitle || 'Course'}`);
+function drawSectionHeader(doc, title) {
+  ensureSpace(doc, 40);
+  const x = doc.page.margins.left;
+  const w = doc.page.width - doc.page.margins.left - doc.page.margins.right;
+  const y = doc.y;
+  doc.rect(x, y, w, 22).fillAndStroke('#f1f5f9', '#cbd5e1');
+  doc.font('Helvetica-Bold').fontSize(10.5).fillColor('#1e3a8a').text(title, x + 8, y + 6, { width: w - 16 });
+  doc.y = y + 28;
+}
+
+function drawKeyValueList(doc, items) {
+  const x = doc.page.margins.left + 6;
+  const w = doc.page.width - doc.page.margins.left - doc.page.margins.right - 12;
+  for (const [label, value] of items) {
+    const val = String(value || '').trim();
+    if (!val) continue;
+    ensureSpace(doc, 28);
+    doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#334155').text(`${label}: `, x, doc.y, { continued: true, width: w });
+    doc.font('Helvetica').fontSize(9.5).fillColor('#1f2937').text(val, { width: w });
+    doc.moveDown(0.25);
+  }
+  doc.moveDown(0.35);
+}
+
+function generateProgressCardPdf({
+  studentName,
+  studentIdCode,
+  courseTitle,
+  batchName,
+  examDate,
+  theory = {},
+  practical = {},
+  live = {},
+  reportCard = null,
+  certificateEligible = null,
+  examinerName = '',
+  generatedAt = null,
+}) {
+  return buildPdfBuffer((doc) => {
+    const left = doc.page.margins.left;
+    const width = doc.page.width - doc.page.margins.left - doc.page.margins.right;
+
+    // Header
+    doc.font('Helvetica-Bold').fontSize(16).fillColor('#1e3a8a').text('MATHS MANTHRA ACADEMY', { align: 'center' });
+    doc.font('Helvetica-Bold').fontSize(12).fillColor('#0f172a').text('ASSESSMENT PROGRESS CARD', { align: 'center' });
+    doc.moveTo(left, doc.y + 4).lineTo(left + width, doc.y + 4).lineWidth(1.5).stroke('#1e3a8a');
     doc.moveDown(1);
 
-    // Stage 1: Theory
-    doc.fontSize(13).fillColor('#1e3a8a').text('Stage 1: Theory Examination');
-    doc.fontSize(11).fillColor('#0f172a');
-    doc.text(`Marks: ${theory.marks ?? '-'} / ${theory.maxMarks ?? 20} (${theory.percentage ?? '-'}%)`);
-    doc.text(`Status: ${String(theory.status || '-').toUpperCase()}`);
-    doc.moveDown(0.8);
+    // Student & Exam Info Box
+    const infoY = doc.y;
+    doc.rect(left, infoY, width, batchName || studentIdCode ? 58 : 44).fillAndStroke('#f8fafc', '#cbd5e1');
+    doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#1e3a8a').text('Student: ', left + 10, infoY + 8, { continued: true });
+    doc.font('Helvetica').fillColor('#1f2937').text(studentName || 'Student');
+    doc.font('Helvetica-Bold').fillColor('#1e3a8a').text('Course: ', left + 10, doc.y + 2, { continued: true });
+    doc.font('Helvetica').fillColor('#1f2937').text(courseTitle || 'Course');
+    if (studentIdCode) {
+      doc.font('Helvetica-Bold').fillColor('#1e3a8a').text('Registration / ID: ', left + 10, doc.y + 2, { continued: true });
+      doc.font('Helvetica').fillColor('#1f2937').text(studentIdCode);
+    }
+    if (batchName) {
+      doc.font('Helvetica-Bold').fillColor('#1e3a8a').text('Batch: ', left + 10, doc.y + 2, { continued: true });
+      doc.font('Helvetica').fillColor('#1f2937').text(batchName);
+    }
+    const dateStr = examDate ? new Date(examDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '';
+    if (dateStr) {
+      doc.font('Helvetica-Bold').fillColor('#1e3a8a').text('Examination Date: ', left + width - 190, infoY + 8, { continued: true });
+      doc.font('Helvetica').fillColor('#1f2937').text(dateStr);
+    }
+    doc.y = infoY + (batchName || studentIdCode ? 66 : 52);
 
-    // Stage 2: Practical
-    doc.fontSize(13).fillColor('#1e3a8a').text('Stage 2: Practical Examination');
-    doc.fontSize(11).fillColor('#0f172a');
-    doc.text(`Marks: ${practical.marks ?? '-'} / ${practical.maxMarks ?? 30}`);
-    doc.text(`Status: ${String(practical.status || '-').toUpperCase()}`);
-    if (practical.feedback) doc.text(`Admin Feedback: ${practical.feedback}`);
-    doc.moveDown(0.8);
+    // Overall Score Summary
+    const tMarks = Number(theory.marks ?? 0);
+    const pMarks = Number(practical.marks ?? 0);
+    const lMarks = Number(live.marks ?? 0);
+    const tMax = Number(theory.maxMarks ?? 20);
+    const pMax = Number(practical.maxMarks ?? 30);
+    const lMax = Number(live.maxMarks ?? 50);
+    const totalMarks = tMarks + pMarks + lMarks;
+    const totalMax = tMax + pMax + lMax;
+    const overallPct = totalMax > 0 ? Math.round((totalMarks / totalMax) * 10000) / 100 : 0;
+    const allPassed =
+      String(theory.status).toLowerCase() === 'passed' &&
+      String(practical.status).toLowerCase() === 'passed' &&
+      String(live.status).toLowerCase() === 'passed';
 
-    // Stage 3: Live
-    doc.fontSize(13).fillColor('#1e3a8a').text('Stage 3: Live Examination');
-    doc.fontSize(11).fillColor('#0f172a');
-    doc.text(`Marks: ${live.marks ?? '-'} / ${live.maxMarks ?? 50}`);
-    doc.text(`Status: ${String(live.status || '-').toUpperCase()}`);
-    if (live.feedback) doc.text(`Admin Feedback: ${live.feedback}`);
+    drawSectionHeader(doc, 'OVERALL PERFORMANCE SUMMARY');
+    doc.font('Helvetica-Bold').fontSize(10.5).fillColor('#0f172a').text(
+      `Total Score: ${totalMarks} / ${totalMax} (${overallPct}%)   |   Overall Result: ${allPassed ? 'PASSED' : 'INCOMPLETE / NOT PASSED'}`,
+      left + 6
+    );
+    doc.moveDown(0.6);
+
+    // Assessment Breakdown Table
+    const rows = [
+      ['Stage 1: Theory Examination', `${theory.marks ?? '-'}`, `${tMax}`, String(theory.status || '-').toUpperCase()],
+      ['Stage 2: Practical Examination', `${practical.marks ?? '-'}`, `${pMax}`, String(practical.status || '-').toUpperCase()],
+      ['Stage 3: Live Examination', `${live.marks ?? '-'}`, `${lMax}`, String(live.status || '-').toUpperCase()],
+    ];
+    const colW = [width * 0.46, width * 0.16, width * 0.16, width * 0.22];
+    const tblY = doc.y;
+    doc.rect(left, tblY, width, 20).fillAndStroke('#e2e8f0', '#cbd5e1');
+    doc.font('Helvetica-Bold').fontSize(9).fillColor('#1e3a8a');
+    doc.text('Assessment Stage', left + 6, tblY + 6, { width: colW[0] });
+    doc.text('Obtained', left + colW[0], tblY + 6, { width: colW[1], align: 'center' });
+    doc.text('Maximum', left + colW[0] + colW[1], tblY + 6, { width: colW[2], align: 'center' });
+    doc.text('Status', left + colW[0] + colW[1] + colW[2], tblY + 6, { width: colW[3], align: 'center' });
+
+    let rowY = tblY + 20;
+    for (const r of rows) {
+      doc.rect(left, rowY, width, 20).stroke('#cbd5e1');
+      doc.font('Helvetica').fontSize(9).fillColor('#1f2937');
+      doc.text(r[0], left + 6, rowY + 6, { width: colW[0] });
+      doc.text(r[1], left + colW[0], rowY + 6, { width: colW[1], align: 'center' });
+      doc.text(r[2], left + colW[0] + colW[1], rowY + 6, { width: colW[2], align: 'center' });
+      doc.font('Helvetica-Bold').text(r[3], left + colW[0] + colW[1] + colW[2], rowY + 6, { width: colW[3], align: 'center' });
+      rowY += 20;
+    }
+    doc.y = rowY + 10;
+
+    // Stage Feedback Sections
+    const rc = reportCard || {};
+    const tFb = [
+      ['Performance Feedback', rc.theory?.performanceFeedback || theory.feedback],
+      ['Key Strengths', rc.theory?.keyStrengths],
+      ['Areas for Improvement', rc.theory?.areasForImprovement],
+    ];
+    if (tFb.some(([, v]) => String(v || '').trim())) {
+      drawSectionHeader(doc, 'THEORY EXAMINATION FEEDBACK');
+      drawKeyValueList(doc, tFb);
+    }
+
+    const pFb = [
+      ['Performance Feedback', rc.practical?.performanceFeedback || practical.feedback],
+      ['Teaching & Practical Skills', rc.practical?.skillsDemonstrated],
+      ['Key Strengths', rc.practical?.keyStrengths],
+      ['Areas for Improvement', rc.practical?.areasForImprovement],
+    ];
+    if (pFb.some(([, v]) => String(v || '').trim())) {
+      drawSectionHeader(doc, 'PRACTICAL EXAMINATION FEEDBACK');
+      drawKeyValueList(doc, pFb);
+    }
+
+    const lFb = [
+      ['Performance Feedback', rc.live?.performanceFeedback || live.feedback],
+      ['Communication & Presentation', rc.live?.communicationPresentation],
+      ['Subject Knowledge & Confidence', rc.live?.subjectKnowledgeConfidence],
+      ['Classroom Delivery', rc.live?.classroomDelivery],
+      ['Areas for Improvement', rc.live?.areasForImprovement],
+    ];
+    if (lFb.some(([, v]) => String(v || '').trim())) {
+      drawSectionHeader(doc, 'LIVE EXAMINATION FEEDBACK');
+      drawKeyValueList(doc, lFb);
+    }
+
+    const oFb = [
+      ['Overall Performance Summary', rc.overall?.performanceSummary],
+      ['Key Strengths', rc.overall?.keyStrengths],
+      ['Recommended Improvements', rc.overall?.recommendedImprovements],
+      ['Final Examiner Remarks', rc.overall?.finalRemarks],
+    ];
+    if (oFb.some(([, v]) => String(v || '').trim())) {
+      drawSectionHeader(doc, 'OVERALL EXAMINER REVIEW');
+      drawKeyValueList(doc, oFb);
+    }
+
+    // Next Steps & Eligibility
+    const placementMap = {
+      eligible: 'Eligible',
+      not_eligible: 'Not Eligible',
+      not_assessed: 'Not Assessed',
+    };
+    const certStatusText = certificateEligible === null ? (allPassed ? 'Eligible' : 'Not Eligible') : (certificateEligible ? 'Eligible' : 'Not Eligible');
+    drawSectionHeader(doc, 'NEXT STEPS & ELIGIBILITY');
+    drawKeyValueList(doc, [
+      ['Certificate Eligibility', certStatusText],
+      ['Placement Eligibility', placementMap[rc.nextSteps?.placementEligibility] || 'Not Assessed'],
+      ['Recommended Next Steps', rc.nextSteps?.recommendedNextSteps],
+      ['Further Learning', rc.nextSteps?.furtherLearning],
+    ]);
+
+    // Footer
+    ensureSpace(doc, 30);
+    const genStr = (generatedAt ? new Date(generatedAt) : new Date()).toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+    });
+    doc.font('Helvetica').fontSize(8.5).fillColor('#475569').text(
+      `Generated on ${genStr}${examinerName ? `  |  Reviewed by: ${examinerName}` : ''}  |  Maths Manthra Academy`,
+      left,
+      doc.y + 4,
+      { width, align: 'center' }
+    );
   });
 }
 

@@ -1719,7 +1719,12 @@ exports.downloadProgressCardByToken = async (req, res, next) => {
     const assessmentPdfService = require('../services/assessmentPdf.service');
     const pdfBuffer = await assessmentPdfService.generateProgressCardPdf({
       studentName: progress.studentId?.fullName || 'Student',
+      studentIdCode: progress.studentId?.certificateNumber || '',
       courseTitle: progress.courseId?.title || 'Course',
+      examDate: progress.liveEndedAt || progress.practicalSubmittedAt || progress.theorySubmittedAt || progress.updatedAt,
+      reportCard: progress.reportCard?.releasedSnapshot || progress.reportCard || null,
+      certificateEligible: true,
+      generatedAt: progress.progressCardApprovedAt || new Date(),
       theory: {
         marks: progress.theoryMarks,
         maxMarks: 20,
@@ -1956,7 +1961,12 @@ exports.downloadProgressCardByToken = async (req, res, next) => {
     const assessmentPdfService = require('../services/assessmentPdf.service');
     const pdfBuffer = await assessmentPdfService.generateProgressCardPdf({
       studentName: progress.studentId?.fullName || 'Student',
+      studentIdCode: progress.studentId?.certificateNumber || '',
       courseTitle: progress.courseId?.title || 'Course',
+      examDate: progress.liveEndedAt || progress.practicalSubmittedAt || progress.theorySubmittedAt || progress.updatedAt,
+      reportCard: progress.reportCard?.releasedSnapshot || progress.reportCard || null,
+      certificateEligible: true,
+      generatedAt: progress.progressCardApprovedAt || new Date(),
       theory: {
         marks: progress.theoryMarks,
         maxMarks: 20,
