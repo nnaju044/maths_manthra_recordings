@@ -3,7 +3,10 @@
  * Generates Stage 4 Certificate of Completion and Progress Card PDFs using PDFKit.
  * Neither document contains a QR code.
  */
+const path = require('path');
 const PDFDocument = require('pdfkit');
+
+const CERTIFICATE_BG_PATH = path.join(__dirname, '..', 'public', 'images', 'ETCP_Certificate.png');
 
 function buildPdfBuffer(drawFn) {
   return new Promise((resolve, reject) => {
@@ -21,26 +24,58 @@ function buildPdfBuffer(drawFn) {
   });
 }
 
-function generateAssessmentCertificatePdf({ studentName, courseTitle, certificateTitle, completionDate }) {
-  return buildPdfBuffer((doc) => {
-    doc.rect(30, 30, doc.page.width - 60, doc.page.height - 60).lineWidth(2).stroke('#1e3a8a');
+function generateAssessmentCertificatePdf({ studentName, certificateId, completionDate }) {
+  return new Promise((resolve, reject) => {
+    try {
+      const W = 768;
+      const H = 512;
+      const doc = new PDFDocument({ size: [W, H], margin: 0 });
+      const chunks = [];
+      doc.on('data', (c) => chunks.push(c));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
 
-    doc.moveDown(2);
-    doc.fontSize(14).fillColor('#475569').text('MATHS MANTHRA ACADEMY', { align: 'center' });
-    doc.moveDown(1);
-    doc.fontSize(26).fillColor('#1e3a8a').text(certificateTitle || 'CERTIFICATE OF COMPLETION', { align: 'center' });
-    doc.moveDown(1.5);
-    doc.fontSize(13).fillColor('#334155').text('This is to certify that', { align: 'center' });
-    doc.moveDown(0.8);
-    doc.fontSize(22).fillColor('#0f172a').text(studentName || 'Student', { align: 'center' });
-    doc.moveDown(0.8);
-    doc.fontSize(13).fillColor('#334155').text('has successfully completed all three assessment stages (Theory, Practical, and Live) for', { align: 'center' });
-    doc.moveDown(0.8);
-    doc.fontSize(18).fillColor('#1e3a8a').text(courseTitle || 'Course', { align: 'center' });
-    doc.moveDown(1.5);
-    doc.fontSize(12).fillColor('#475569').text(`Completion Date: ${completionDate ? new Date(completionDate).toDateString() : new Date().toDateString()}`, { align: 'center' });
-    doc.moveDown(3);
-    doc.fontSize(11).fillColor('#64748b').text('Authorized Signatory — Maths Manthra Academy', { align: 'center' });
+      doc.image(CERTIFICATE_BG_PATH, 0, 0, { width: W, height: H });
+
+      const displayName = String(studentName || 'Student').trim();
+      const formattedDate = completionDate
+        ? new Date(completionDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+        : new Date().toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+      const displayCertId = String(certificateId || '').trim();
+
+      // 1. Student name centered above gold divider
+      let nameFontSize = 28;
+      doc.font('Times-Bold');
+      while (nameFontSize > 16 && doc.fontSize(nameFontSize).widthOfString(displayName) > W * 0.68) {
+        nameFontSize -= 1;
+      }
+      doc.fontSize(nameFontSize).fillColor('#0f2347').text(displayName, W * 0.12, H * 0.455, {
+        width: W * 0.76,
+        align: 'center',
+        lineBreak: false,
+      });
+
+      // 2. Date above the left Date line
+      doc.font('Times-Roman').fontSize(11).fillColor('#0f2347').text(formattedDate, W * 0.214, H * 0.692, {
+        width: W * 0.204,
+        align: 'center',
+        lineBreak: false,
+      });
+
+      // 3. Certificate ID & Date of Completion at bottom left
+      if (displayCertId) {
+        doc.font('Times-Bold').fontSize(10).fillColor('#0f2347').text(displayCertId, W * 0.146, H * 0.820, {
+          lineBreak: false,
+        });
+      }
+      doc.font('Times-Bold').fontSize(10).fillColor('#0f2347').text(formattedDate, W * 0.180, H * 0.854, {
+        lineBreak: false,
+      });
+
+      doc.end();
+    } catch (err) {
+      reject(err);
+    }
   });
 }
 

@@ -1612,7 +1612,7 @@ async function resolveProgressByToken(rawToken) {
   const CourseAssessmentProgress = require('../models/CourseAssessmentProgress');
   const tokenHash = crypto.createHash('sha256').update(String(rawToken)).digest('hex');
   const progress = await CourseAssessmentProgress.findOne({ documentAccessTokenHash: tokenHash })
-    .populate('studentId', 'fullName email')
+    .populate('studentId', 'fullName email certificateNumber')
     .populate('courseId', 'title slug')
     .lean();
 
@@ -1678,6 +1678,7 @@ exports.downloadCertificateByToken = async (req, res, next) => {
     const assessmentPdfService = require('../services/assessmentPdf.service');
     const pdfBuffer = await assessmentPdfService.generateAssessmentCertificatePdf({
       studentName: progress.studentId?.fullName || 'Student',
+      certificateId: progress.studentId?.certificateNumber || '',
       courseName: progress.courseId?.title || 'Course',
       certificateTitle: 'Course Completion Certificate',
       completionDate: progress.certificateApprovedAt || progress.liveEndedAt || new Date(),
@@ -1718,7 +1719,7 @@ exports.downloadProgressCardByToken = async (req, res, next) => {
     const assessmentPdfService = require('../services/assessmentPdf.service');
     const pdfBuffer = await assessmentPdfService.generateProgressCardPdf({
       studentName: progress.studentId?.fullName || 'Student',
-      courseName: progress.courseId?.title || 'Course',
+      courseTitle: progress.courseId?.title || 'Course',
       theory: {
         marks: progress.theoryMarks,
         maxMarks: 20,
@@ -1848,7 +1849,7 @@ async function resolveProgressByToken(rawToken) {
   const CourseAssessmentProgress = require('../models/CourseAssessmentProgress');
   const tokenHash = crypto.createHash('sha256').update(String(rawToken)).digest('hex');
   const progress = await CourseAssessmentProgress.findOne({ documentAccessTokenHash: tokenHash })
-    .populate('studentId', 'fullName email')
+    .populate('studentId', 'fullName email certificateNumber')
     .populate('courseId', 'title slug')
     .lean();
 
@@ -1914,6 +1915,7 @@ exports.downloadCertificateByToken = async (req, res, next) => {
     const assessmentPdfService = require('../services/assessmentPdf.service');
     const pdfBuffer = await assessmentPdfService.generateAssessmentCertificatePdf({
       studentName: progress.studentId?.fullName || 'Student',
+      certificateId: progress.studentId?.certificateNumber || '',
       courseName: progress.courseId?.title || 'Course',
       certificateTitle: 'Course Completion Certificate',
       completionDate: progress.certificateApprovedAt || progress.liveEndedAt || new Date(),
@@ -1954,7 +1956,7 @@ exports.downloadProgressCardByToken = async (req, res, next) => {
     const assessmentPdfService = require('../services/assessmentPdf.service');
     const pdfBuffer = await assessmentPdfService.generateProgressCardPdf({
       studentName: progress.studentId?.fullName || 'Student',
-      courseName: progress.courseId?.title || 'Course',
+      courseTitle: progress.courseId?.title || 'Course',
       theory: {
         marks: progress.theoryMarks,
         maxMarks: 20,
