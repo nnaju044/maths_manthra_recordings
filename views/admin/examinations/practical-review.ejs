@@ -14,9 +14,9 @@
         <dt class="col-sm-4 text-muted">Student</dt>
         <dd class="col-sm-8"><%= student ? student.fullName : 'N/A' %> (<%= student ? student.email : '' %>)</dd>
         <dt class="col-sm-4 text-muted">Started At</dt>
-        <dd class="col-sm-8"><%= new Date(attempt.startedAt).toLocaleString() %></dd>
+        <dd class="col-sm-8"><%= formatISTDateTime(attempt.startedAt) %></dd>
         <dt class="col-sm-4 text-muted">Submitted At</dt>
-        <dd class="col-sm-8"><%= attempt.submittedAt ? new Date(attempt.submittedAt).toLocaleString() : '—' %></dd>
+        <dd class="col-sm-8"><%= formatISTDateTime(attempt.submittedAt) %></dd>
         <dt class="col-sm-4 text-muted">Attempt Status</dt>
         <dd class="col-sm-8"><span class="badge bg-secondary"><%= attempt.status %></span></dd>
         <dt class="col-sm-4 text-muted">Emailed Confirmed</dt>

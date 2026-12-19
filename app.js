@@ -140,6 +140,10 @@ if (mongoUri) {
   console.warn('⚠️  [Session] MONGO_URI / MONGODB_URI is not defined or invalid. Falling back to in-memory session store.');
 }
 
+const { formatISTDateTime, formatISTDate } = require('./utils/dateFormat');
+app.locals.formatISTDateTime = formatISTDateTime;
+app.locals.formatISTDate = formatISTDate;
+
 app.use(session(sessionConfig));
 
 // Debug session logging for certificate verification audit

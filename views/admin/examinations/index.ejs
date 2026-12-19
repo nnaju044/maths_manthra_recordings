@@ -90,7 +90,7 @@
                   </span>
                   <% if (exam.availabilityMode === 'scheduled' && exam.startAt && exam.endAt) { %>
                     <div class="extra-small text-muted">
-                      <%= new Date(exam.startAt).toLocaleDateString() %> - <%= new Date(exam.endAt).toLocaleDateString() %>
+                      <%= formatISTDate(exam.startAt, '-') %> - <%= formatISTDate(exam.endAt, '-') %>
                     </div>
                   <% } %>
                 </td>

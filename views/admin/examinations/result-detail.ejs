@@ -29,8 +29,8 @@
           <p class="mb-1"><strong>Attempt Number:</strong> #<%= examResult.attemptNumber || 1 %></p>
           <p class="mb-1"><strong>Marks:</strong> <%= examResult.obtainedMarks %> / <%= examResult.totalAvailableMarks %> (<%= examResult.percentage %>%)</p>
           <p class="mb-1"><strong>Status:</strong> <%= examResult.resultStatus === 'pending_evaluation' ? 'PENDING' : (examResult.isPassed ? 'PASSED' : 'FAILED') %></p>
-          <p class="mb-1"><strong>Started:</strong> <%= examResult.attemptId?.startedAt ? new Date(examResult.attemptId.startedAt).toLocaleString() : '-' %></p>
-          <p class="mb-1"><strong>Submitted:</strong> <%= examResult.attemptId?.submittedAt ? new Date(examResult.attemptId.submittedAt).toLocaleString() : new Date(examResult.createdAt).toLocaleString() %></p>
+          <p class="mb-1"><strong>Started:</strong> <%= formatISTDateTime(examResult.attemptId?.startedAt, '-') %></p>
+          <p class="mb-1"><strong>Submitted:</strong> <%= formatISTDateTime(examResult.attemptId?.submittedAt || examResult.createdAt, '-') %></p>
           <% if (examResult.feedback) { %><p class="mb-0"><strong>Feedback:</strong> <%= examResult.feedback %></p><% } %>
         <% } %>
       </div></div>
@@ -150,7 +150,7 @@
           <p class="mb-1 small"><strong>Recipient:</strong> <span id="emailRecipient"><%= emailMeta.recipient || student?.email || '-' %></span></p>
           <p class="mb-1 small"><strong>Status:</strong> <span id="emailStatusText"><%= emailState.toUpperCase() %></span></p>
           <% if (emailMeta.sentAt) { %>
-            <p class="mb-1 small"><strong>Sent At:</strong> <span id="emailSentAt"><%= new Date(emailMeta.sentAt).toLocaleString() %></span></p>
+            <p class="mb-1 small"><strong>Sent At:</strong> <span id="emailSentAt"><%= formatISTDateTime(emailMeta.sentAt, '-') %></span></p>
           <% } %>
           <% if (emailMeta.failureReason) { %>
             <div class="alert alert-danger py-2 px-3 small mt-2 mb-2" id="emailFailureReason">
@@ -260,8 +260,8 @@
               <tr>
                 <td>#<%= a.attemptNumber %></td>
                 <td><%= a.status %></td>
-                <td><%= a.startedAt ? new Date(a.startedAt).toLocaleString() : '-' %></td>
-                <td><%= a.submittedAt ? new Date(a.submittedAt).toLocaleString() : '-' %></td>
+                <td><%= formatISTDateTime(a.startedAt, '-') %></td>
+                <td><%= formatISTDateTime(a.submittedAt, '-') %></td>
               </tr>
             <% }) %>
           </tbody>

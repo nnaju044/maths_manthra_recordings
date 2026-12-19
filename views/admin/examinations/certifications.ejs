@@ -72,7 +72,7 @@
                   <% if (released) { %>
                     <span class="badge bg-primary">Released</span>
                     <% if (releasedAt) { %>
-                      <div class="small text-muted"><%= new Date(releasedAt).toLocaleDateString() %></div>
+                      <div class="small text-muted"><%= formatISTDate(releasedAt) %></div>
                     <% } %>
                     <div class="small text-muted">By <%= approverName %></div>
                   <% } else if (r.certificateApproved || r.progressCardApproved) { %>
@@ -85,7 +85,7 @@
                   <% if (emailState === 'sent') { %>
                     <span class="badge bg-success">Sent</span>
                     <% if (r.documentReleaseEmail && r.documentReleaseEmail.sentAt) { %>
-                      <div class="small text-muted"><%= new Date(r.documentReleaseEmail.sentAt).toLocaleDateString() %></div>
+                      <div class="small text-muted"><%= formatISTDate(r.documentReleaseEmail.sentAt) %></div>
                     <% } %>
                   <% } else if (emailState === 'failed') { %>
                     <span class="badge bg-danger">Failed</span>

@@ -335,7 +335,7 @@
                       <%= r.status.toUpperCase() %>
                     </span>
                   </td>
-                  <td><%= r.submittedAt ? new Date(r.submittedAt).toLocaleDateString() : '-' %></td>
+                  <td><%= formatISTDate(r.submittedAt, '-') %></td>
                   <td><a href="/admin/exam-results/<%= r.type %>/<%= r.id %>" class="btn btn-sm btn-outline-primary">View</a></td>
                 </tr>
               <% }) %>

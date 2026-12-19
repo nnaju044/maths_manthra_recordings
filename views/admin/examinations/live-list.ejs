@@ -71,7 +71,7 @@
                   <small class="text-muted"><%= s.studentId?.studentId || '' %></small>
                 </td>
                 <td><%= s.courseId?.title || 'Course' %></td>
-                <td><%= s.scheduledAt ? new Date(s.scheduledAt).toLocaleString() : '-' %></td>
+                <td><%= formatISTDateTime(s.scheduledAt, '-') %></td>
                 <td><span class="badge bg-secondary"><%= s.attendanceStatus %></span></td>
                 <td>
                   <span class="badge <%= s.resultStatus === 'passed' ? 'bg-success' : (s.resultStatus === 'failed' ? 'bg-danger' : 'bg-info') %>">

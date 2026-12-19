@@ -56,7 +56,7 @@
     <div class="card-body">
       <div class="row g-2 mb-3 small">
         <div class="col-md-4"><strong>Latest Marks:</strong> <%= detail.theory.marksDisplay %></div>
-        <div class="col-md-4"><strong>Submission Time:</strong> <%= detail.theory.submittedAt ? new Date(detail.theory.submittedAt).toLocaleString() : '-' %></div>
+        <div class="col-md-4"><strong>Submission Time:</strong> <%= formatISTDateTime(detail.theory.submittedAt, '-') %></div>
         <div class="col-md-4">
           <% if (detail.theory.latestResult?._id) { %>
             <a href="/admin/exam-results/exam/<%= detail.theory.latestResult._id %>" class="btn btn-sm btn-outline-primary">View Theory Result Sheet</a>
@@ -90,7 +90,7 @@
                   <td><%= a.examinationTitle || 'Theory Examination' %></td>
                   <td><%= a.result ? (a.result.resultStatus === 'pending_evaluation' ? 'Pending Evaluation' : (a.result.isPassed ? 'Passed' : 'Failed')) : a.status %></td>
                   <td><%= a.result && a.result.resultStatus === 'finalized' ? `${a.result.obtainedMarks} / ${a.result.totalAvailableMarks}` : '-' %></td>
-                  <td><%= a.submittedAt ? new Date(a.submittedAt).toLocaleString() : '-' %></td>
+                  <td><%= formatISTDateTime(a.submittedAt, '-') %></td>
                   <td>
                     <% if (a.result?._id) { %>
                       <a href="/admin/exam-results/exam/<%= a.result._id %>" class="btn btn-xs btn-outline-secondary py-0 px-2">View</a>
@@ -116,7 +116,7 @@
     <div class="card-body">
       <div class="row g-2 mb-3 small">
         <div class="col-md-4"><strong>Latest Marks:</strong> <%= detail.practical.marksDisplay %></div>
-        <div class="col-md-4"><strong>Submission Time:</strong> <%= detail.practical.submittedAt ? new Date(detail.practical.submittedAt).toLocaleString() : '-' %></div>
+        <div class="col-md-4"><strong>Submission Time:</strong> <%= formatISTDateTime(detail.practical.submittedAt, '-') %></div>
         <div class="col-md-4">
           <% if (detail.practical.latestResult?._id) { %>
             <a href="/admin/exam-results/exam/<%= detail.practical.latestResult._id %>" class="btn btn-sm btn-outline-primary">
@@ -157,7 +157,7 @@
                   <td><%= a.examinationTitle || 'Practical Examination' %></td>
                   <td><%= a.result ? (a.result.resultStatus === 'pending_evaluation' ? 'Pending Evaluation' : (a.result.isPassed ? 'Passed' : 'Failed')) : a.status %></td>
                   <td><%= a.result && a.result.resultStatus === 'finalized' ? `${a.result.obtainedMarks} / ${a.result.totalAvailableMarks}` : '-' %></td>
-                  <td><%= a.submittedAt ? new Date(a.submittedAt).toLocaleString() : '-' %></td>
+                  <td><%= formatISTDateTime(a.submittedAt, '-') %></td>
                   <td>
                     <% if (a.result?._id) { %>
                       <a href="/admin/exam-results/exam/<%= a.result._id %>" class="btn btn-xs btn-outline-secondary py-0 px-2">View</a>
@@ -182,14 +182,14 @@
     </div>
     <div class="card-body">
       <div class="row g-3 mb-3 small">
-        <div class="col-md-3"><strong>Examination Date:</strong> <%= detail.live.scheduledAt ? new Date(detail.live.scheduledAt).toLocaleString() : '-' %></div>
+        <div class="col-md-3"><strong>Examination Date:</strong> <%= formatISTDateTime(detail.live.scheduledAt, '-') %></div>
         <div class="col-md-2"><strong>Attendance:</strong> <%= detail.live.attendanceStatus || '-' %></div>
         <div class="col-md-2"><strong>Marks:</strong> <%= detail.live.marksDisplay %></div>
         <div class="col-md-2"><strong>Passing Marks:</strong> <%= detail.live.passingMarks || 25 %> / 50</div>
         <div class="col-md-3"><strong>Evaluated By:</strong> <%= detail.live.evaluatedBy?.name || '-' %></div>
       </div>
       <% if (detail.live.evaluatedAt) { %>
-        <p class="small text-muted mb-2"><strong>Evaluation Timestamp:</strong> <%= new Date(detail.live.evaluatedAt).toLocaleString() %></p>
+        <p class="small text-muted mb-2"><strong>Evaluation Timestamp:</strong> <%= formatISTDateTime(detail.live.evaluatedAt, '-') %></p>
       <% } %>
       <% if (detail.live.feedback) { %>
         <div class="alert alert-light border small py-2 mb-3">
@@ -271,7 +271,7 @@
               <tbody>
                 <% detail.live.session.auditTrail.slice().reverse().forEach((entry) => { %>
                   <tr>
-                    <td><%= new Date(entry.timestamp).toLocaleString() %></td>
+                    <td><%= formatISTDateTime(entry.timestamp, '-') %></td>
                     <td><%= entry.action %></td>
                     <td><%= entry.previousMarks ?? '-' %> &rarr; <%= entry.newMarks ?? '-' %></td>
                     <td><%= entry.previousAttendance || '-' %> &rarr; <%= entry.newAttendance || '-' %></td>
@@ -302,7 +302,7 @@
       <div class="card-body small">
         <div class="row g-2 mb-2">
           <div class="col-md-4"><strong>Recipient:</strong> <span id="liveEmailRecipient"><%= finalMail.recipient || detail.studentEmail || '-' %></span></div>
-          <div class="col-md-4"><strong>Sent At:</strong> <span id="liveEmailSentAt"><%= finalMail.sentAt ? new Date(finalMail.sentAt).toLocaleString() : '-' %></span></div>
+          <div class="col-md-4"><strong>Sent At:</strong> <span id="liveEmailSentAt"><%= formatISTDateTime(finalMail.sentAt, '-') %></span></div>
           <div class="col-md-4"><strong>Attempts:</strong> <%= finalMail.attemptsCount || 0 %></div>
         </div>
         <div class="mb-2 text-muted">
@@ -336,7 +336,7 @@
         <% if (docMail.status && docMail.status !== 'not_applicable') { %>
           <div class="mt-2 text-muted" id="docLinksMailStatus">
             <strong>Follow-Up Document Links Email:</strong> <%= docMail.status.toUpperCase() %>
-            <%= docMail.sentAt ? `(${new Date(docMail.sentAt).toLocaleString()})` : '' %>
+            <%= docMail.sentAt ? `(${formatISTDateTime(docMail.sentAt)})` : '' %>
             <%= docMail.failureReason ? `— ${docMail.failureReason}` : '' %>
           </div>
         <% } %>

@@ -40,9 +40,9 @@
                 <div class="fw-semibold"><%= attempt.examinationId ? attempt.examinationId.title : 'N/A' %></div>
                 <div class="text-muted"><%= attempt.examinationId && attempt.examinationId.courseId ? attempt.examinationId.courseId.title : '' %></div>
               </td>
-              <td><%= attempt.startedAt ? new Date(attempt.startedAt).toLocaleString() : 'N/A' %></td>
-              <td><%= attempt.expiresAt ? new Date(attempt.expiresAt).toLocaleString() : 'N/A' %></td>
-              <td><%= attempt.submittedAt ? new Date(attempt.submittedAt).toLocaleString() : '—' %></td>
+              <td><%= formatISTDateTime(attempt.startedAt, 'N/A') %></td>
+              <td><%= formatISTDateTime(attempt.expiresAt, 'N/A') %></td>
+              <td><%= formatISTDateTime(attempt.submittedAt) %></td>
               <td><%= usedMin !== null ? usedMin + ' min' : '—' %></td>
               <td><span class="badge <%= attempt.status === 'auto_submitted' ? 'bg-warning text-dark' : 'bg-secondary' %>"><%= submissionLabel %> (<%= attempt.status %>)</span></td>
               <td>
