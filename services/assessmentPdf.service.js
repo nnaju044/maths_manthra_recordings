@@ -7,6 +7,7 @@ const path = require('path');
 const PDFDocument = require('pdfkit');
 
 const CERTIFICATE_BG_PATH = path.join(__dirname, '..', 'public', 'images', 'ETCP_Certificate.png');
+const FOUNDER_SIGNATURE_PATH = path.join(__dirname, '..', 'public', 'images', 'Signature_smija.png');
 
 function buildPdfBuffer(drawFn) {
   return new Promise((resolve, reject) => {
@@ -62,7 +63,14 @@ function generateAssessmentCertificatePdf({ studentName, certificateId, completi
         lineBreak: false,
       });
 
-      // 3. Certificate ID & Date of Completion at bottom left
+      // 3. Founder signature above the right signature line (preserving aspect ratio)
+      doc.image(FOUNDER_SIGNATURE_PATH, W * 0.678 - 55, H * 0.724 - 60, {
+        fit: [110, 62],
+        align: 'center',
+        valign: 'bottom',
+      });
+
+      // 4. Certificate ID & Date of Completion at bottom left
       if (displayCertId) {
         doc.font('Times-Bold').fontSize(10).fillColor('#0f2347').text(displayCertId, W * 0.146, H * 0.820, {
           lineBreak: false,
